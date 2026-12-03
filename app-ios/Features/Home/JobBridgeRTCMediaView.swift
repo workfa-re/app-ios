@@ -17,6 +17,8 @@ nonisolated enum CallVisual: String { case off, camera, screen }
                                                          decoderFactory: RTCDefaultVideoDecoderFactory())
     @Published private(set) var localVideo: RTCVideoTrack?
     @Published private(set) var remoteVideo: RTCVideoTrack?
+    @Published private(set) var front = true
+    @Published private(set) var requestedVisual: CallVisual = .off
     @Published private(set) var visual: CallVisual = .off
     @Published private(set) var remoteVisual: CallVisual = .off
     @Published private(set) var switchingVisual = false
@@ -36,6 +38,7 @@ nonisolated enum CallVisual: String { case off, camera, screen }
     init(_ center: ChatCallCenter,_ call: ChatCall) {
         self.center = center; self.call = call; self.remoteSDP = call.remote_sdp
         self.remoteVisual = call.kind == "video" ? .camera : .off
+        self.requestedVisual = call.kind == "video" ? .camera : .off
     }
     private let constraints = RTCMediaConstraints(mandatoryConstraints:nil,optionalConstraints:nil)
 
@@ -61,7 +64,6 @@ nonisolated enum CallVisual: String { case off, camera, screen }
             if !call.incoming, let channel = pc.dataChannel(forLabel: "jobbridge-media-v1", configuration: RTCDataChannelConfiguration()) {
                 attachControls(channel)
             }
-            if call.kind == "video" { try await startCamera(source); visual = .camera; track.isEnabled = true }
             guard !closed else { return }
             timeout = Task { [weak self] in
                 do { try await Task.sleep(for:.seconds(40)) } catch { return }
@@ -73,14 +75,15 @@ nonisolated enum CallVisual: String { case off, camera, screen }
         } catch { if !closed { await center?.mediaFailed(call.id) } }
     }
     private enum MediaError: Error { case unavailable }
-    private func startCamera(_ source: RTCVideoSource) async throws {
+    private func startCamera(_ source: RTCVideoSource, position: AVCaptureDevice.Position = .front) async throws {
         let capture = RTCCameraVideoCapturer(delegate:source)
         let devices = RTCCameraVideoCapturer.captureDevices()
-        guard let device = devices.first(where: { $0.position == .front }) ?? devices.first else { throw MediaError.unavailable }
+        guard let device = devices.first(where: { $0.position == position }) ?? devices.first else { throw MediaError.unavailable }
         let formats = RTCCameraVideoCapturer.supportedFormats(for:device).filter { $0.videoSupportedFrameRateRanges.contains { $0.maxFrameRate >= 24 && $0.minFrameRate <= 24 } }
         guard let format = formats.min(by: { abs(CMVideoFormatDescriptionGetDimensions($0.formatDescription).width-640) <
             abs(CMVideoFormatDescriptionGetDimensions($1.formatDescription).width-640) }) else { throw MediaError.unavailable }
         camera = capture
+        front = device.position == .front
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void,Error>) in
             capture.startCapture(with:device,format:format,fps:24) { error in
                 if let error { continuation.resume(throwing:error) } else { continuation.resume() }
@@ -89,25 +92,65 @@ nonisolated enum CallVisual: String { case off, camera, screen }
         if closed { await capture.stopCapture() }
     }
 
-    func setVisual(_ value: CallVisual) async {
-        guard !closed, !switchingVisual, let source = videoSource else { return }
-        guard value == .off || peer?.remoteDescription?.sdp.contains("m=video") == true else {
-            visualError = "Die Gegenstelle unterstützt in diesem Anruf nur Audio."; return
+    func flip() async {
+        guard !closed, !switchingVisual, visual == .camera, let source = videoSource else { return }
+        guard RTCCameraVideoCapturer.captureDevices().contains(where: { $0.position == (front ? .back : .front) }) else {
+            visualError = "Die andere Kamera ist gerade nicht verfügbar."
+            return
         }
+        let previous = front
+        switchingVisual = true
+        defer { switchingVisual = false; Task { await reconcileVisual() } }
+        await camera?.stopCapture()
+        do { try await startCamera(source, position: previous ? .back : .front) }
+        catch {
+            if !closed { try? await startCamera(source, position: previous ? .front : .back) }
+            visualError = "Die Kamera konnte nicht gewechselt werden."
+        }
+    }
+
+    func setVisual(_ value: CallVisual) async {
+        guard !closed else { return }
+        requestedVisual = value
+        visualError = nil
+        await reconcileVisual()
+    }
+
+    private func reconcileVisual() async {
+        guard !switchingVisual, !closed, let source = videoSource else { return }
         switchingVisual = true
         defer { switchingVisual = false }
-        visualError = nil
+        while !closed && requestedVisual != visual {
+            let value = requestedVisual
+            if value != .off {
+                // Both the user's intent and the video source can precede the peer's answer.
+                guard let description = peer?.remoteDescription else { return }
+                guard description.sdp.split(whereSeparator: \.isNewline).contains(where: { $0.hasPrefix("m=video ") }) else {
+                    visualError = "Die Gegenstelle unterstützt in diesem Anruf nur Audio."
+                    requestedVisual = .off
+                    continue
+                }
+            }
+            await applyVisual(value, source: source)
+        }
+    }
+
+    private func applyVisual(_ value: CallVisual, source: RTCVideoSource) async {
         localVideo?.isEnabled = false
         if let camera { await camera.stopCapture(); self.camera = nil }
         if sharingScreen { sharingScreen = false; try? await RPScreenRecorder.shared().stopCapture() }
         visual = .off; announce()
-        guard !closed else { return }
+        guard !closed, requestedVisual == value else { return }
         do {
             switch value {
             case .off: return
             case .camera:
-                guard await AVCaptureDevice.requestAccess(for: .video), !closed else {
-                    if !closed { visualError = "Erlaube den Kamerazugriff in den iOS-Einstellungen." }; return
+                let allowed = await AVCaptureDevice.requestAccess(for: .video)
+                guard !closed, requestedVisual == value else { return }
+                guard allowed else {
+                    visualError = "Erlaube den Kamerazugriff in den iOS-Einstellungen."
+                    requestedVisual = .off
+                    return
                 }
                 try await startCamera(source)
             case .screen:
@@ -141,8 +184,15 @@ nonisolated enum CallVisual: String { case off, camera, screen }
                 sharingScreen = true
             }
             guard !closed else { return }
-            visual = value; localVideo?.isEnabled = true; announce()
-        } catch { if !closed { visualError = value == .screen ? "Die Bildschirmfreigabe wurde nicht gestartet." : "Die Kamera konnte nicht gestartet werden." } }
+            visual = value
+            if requestedVisual == value { localVideo?.isEnabled = true; announce() }
+        } catch {
+            if let camera { await camera.stopCapture(); self.camera = nil }
+            if !closed, requestedVisual == value {
+                requestedVisual = .off
+                visualError = value == .screen ? "Die Bildschirmfreigabe wurde nicht gestartet." : "Die Kamera konnte nicht gestartet werden."
+            }
+        }
     }
 
     private func attachControls(_ channel: RTCDataChannel) {
@@ -183,6 +233,7 @@ nonisolated enum CallVisual: String { case off, camera, screen }
         received = true
         try await pc.setRemoteDescription(RTCSessionDescription(type:call.incoming ? .offer : .answer,sdp:remoteSDP))
         if call.incoming && !closed { try await sendLocal(try await pc.answer(for:constraints),on:pc) }
+        await reconcileVisual()
     }
     func mute(_ muted: Bool) { audio?.isEnabled = !muted }
     func stop() {
@@ -227,23 +278,7 @@ nonisolated enum CallVisual: String { case off, camera, screen }
     }
 }
 
-struct JobBridgeRTCMediaView: View {
-    @ObservedObject var media: JobBridgeRTCMedia
-    var body: some View {
-        ZStack(alignment:.bottomTrailing) {
-            if media.remoteVisual != .off {
-                RTCTrackView(track: media.remoteVideo, mirrored: false).background(.black)
-            }
-            if media.visual != .off {
-                RTCTrackView(track: media.localVideo, mirrored: media.visual == .camera)
-                    .frame(maxWidth: media.remoteVisual == .off ? .infinity : 84, maxHeight: media.remoteVisual == .off ? .infinity : 112)
-                    .clipShape(.rect(cornerRadius: 12)).padding(media.remoteVisual == .off ? 0 : 10)
-            }
-        }
-    }
-}
-
-private struct RTCTrackView: UIViewRepresentable {
+struct RTCTrackView: UIViewRepresentable {
     let track: RTCVideoTrack?
     let mirrored: Bool
     final class Coordinator { var track: RTCVideoTrack? }
@@ -255,6 +290,7 @@ private struct RTCTrackView: UIViewRepresentable {
         return view
     }
     func updateUIView(_ uiView: RTCMTLVideoView,context: Context) {
+        uiView.transform = mirrored ? CGAffineTransform(scaleX: -1, y: 1) : .identity
         guard context.coordinator.track !== track else { return }
         context.coordinator.track?.remove(uiView)
         track?.add(uiView); context.coordinator.track = track

@@ -2,17 +2,10 @@ import SwiftUI
 
 struct JobsView: View {
     let userID: UUID
-    var applicationChanged: () -> Void = {}
+    let revision: Int
+    let navigate: (MemberDestination) -> Void
     @EnvironmentObject private var session: JobBridgeSessionStore
     private let data = JobBridgeMemberData()
-    private enum Destination: Hashable {
-        case job(MemberJob)
-        case provider(JobCreator)
-        case pay
-    }
-
-    @State private var destination: Destination?
-    @State private var revision = 0
     private let gutter: CGFloat = 16
 
     private var title: String {
@@ -31,8 +24,8 @@ struct JobsView: View {
                     try await data.jobs(for: userID, profile: profile, offset: offset)
                 }) { job in
                     JobCardView(job: job, profile: profile,
-                                openJob: { destination = .job(job) },
-                                openProvider: { destination = .provider($0) })
+                                openJob: { navigate(.job(job)) },
+                                openProvider: { navigate(.provider($0)) })
                     .listRowInsets(EdgeInsets(top: 0, leading: gutter, bottom: 14, trailing: gutter))
                     .listRowBackground(Color.clear)
                     .listRowSeparator(.hidden)
@@ -47,7 +40,7 @@ struct JobsView: View {
                 } header: { hasJobs in
                     VStack(alignment: .leading, spacing: 0) {
                         if profile.accountType == "job_seeker" {
-                            JobPayEntry(owner: userID) { destination = .pay }.id(userID)
+                            JobPayEntry(owner: userID) { navigate(.pay) }.id(userID)
                             if hasJobs {
                                 Text("Jobangebote")
                                     .font(JobFeedType.font(size: 21, relativeTo: .title3, weight: .semibold))
@@ -77,21 +70,7 @@ struct JobsView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(JobBridgeTheme.canvas)
         .jobBridgeFeedHeader(title) { EmptyView() }
-        .navigationDestination(item: $destination) { target in
-            switch target {
-            case let .job(job):
-                if let profile = session.profile {
-                    JobDetailView(job: job, profile: profile) { _ in
-                        revision += 1
-                        applicationChanged()
-                    }
-                }
-            case let .provider(creator):
-                JobProviderProfileView(creator: creator)
-            case .pay:
-                WorkfarePayView().jobBridgeNavigationTitle("JobBridge Pay")
-            }
-        }
+
     }
 }
 

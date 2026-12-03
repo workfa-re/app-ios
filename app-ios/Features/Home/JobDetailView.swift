@@ -172,9 +172,6 @@ struct JobDetailView: View {
         .onChange(of: actionError) { _, text in
             if let text { AccessibilityNotification.Announcement(text).post() }
         }
-        #if os(iOS) || os(visionOS)
-        .toolbarVisibility(.hidden, for: .tabBar)
-        #endif
     }
 
     private var taskDescription: String {

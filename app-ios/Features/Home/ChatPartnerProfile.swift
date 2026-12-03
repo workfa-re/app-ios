@@ -2,6 +2,7 @@ import SwiftUI
 
 struct ChatPartnerProfile: View {
     let conversation: MemberConversation
+    @EnvironmentObject private var session: JobBridgeSessionStore
 
     @State private var person: ChatPerson?
     @State private var saved: Bool?
@@ -22,29 +23,23 @@ struct ChatPartnerProfile: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 30) {
-                VStack(spacing: 0) {
-                    ProfilePortraitButton(url: identity.avatarURL, name: name) {
-                        ChatAvatar(conversation: identity, size: min(120, portraitSize))
+                VStack(alignment: .leading, spacing: 16) {
+                    ProfileIdentityHeading(name: name, role: person?.role, city: person?.city) {
+                        ProfilePortraitButton(url: identity.avatarURL, name: name) {
+                            ChatAvatar(conversation: identity, size: min(112, portraitSize))
+                        }
                     }
-                    Text(verbatim: name)
-                        .font(.title.bold()).multilineTextAlignment(.center).padding(.top, 14)
-                        .accessibilityAddTraits(.isHeader)
-                    if let person {
-                        let subtitle = [person.role, person.city?.trimmingCharacters(in: .whitespacesAndNewlines)]
-                            .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
-                        Text(verbatim: subtitle).font(.subheadline).foregroundStyle(.secondary)
-                            .multilineTextAlignment(.center).padding(.top, 4)
-                    }
-                    contactButton.padding(.top, 18)
-                }.frame(maxWidth: .infinity)
+                    contactButton
+                }
                 if let person {
-                    info("Über mich", person.bio)
+                    info(person.company_name?.isEmpty == false && person.account_type == "job_provider" ? "Über das Unternehmen" : "Über mich", person.bio)
                     if person.account_type == "job_provider" {
                         JobProviderOffersSection(providerID: person.profile_id)
                     }
-                    info("Fähigkeiten", person.skills)
-                    info("Interessen", person.interests)
-                    ProfileReviewsDisclosure()
+                    if person.account_type == "job_seeker" {
+                        info("Fähigkeiten", person.skills)
+                        info("Interessen", person.interests)
+                    }
                 }
                 #if os(iOS)
                 ChatMuteToggle(conversation: conversation)
@@ -72,7 +67,7 @@ struct ChatPartnerProfile: View {
                 }
             }
         }
-        .task { await load() }
+        .task(id: [conversation.id, session.userID]) { await load() }
         .confirmationDialog("Kontakt entfernen?", isPresented: $confirmRemoval, titleVisibility: .visible) {
             Button("Aus meinen Kontakten entfernen", role: .destructive) { Task { await setSaved(false) } }
             Button("Abbrechen", role: .cancel) {}
@@ -112,15 +107,23 @@ struct ChatPartnerProfile: View {
     }
 
     private func load() async {
+        person = nil
+        saved = nil
+        blocked = nil
+        loadFailed = false
+        guard let owner = session.userID else { return }
         do {
             async let partner = ChatActivityService.person(conversation)
             async let contacts = ChatActivityService.contacts()
             let profile = try await partner
+            guard !Task.isCancelled, session.userID == owner else { return }
             person = profile
-            saved = try await contacts.contains { $0.id == profile.profile_id }
-            if conversation.isDirect { blocked = try await ChatActivityService.directAccess(conversation.id).i_block }
-            loadFailed = false
-        } catch { if !Task.isCancelled { loadFailed = true } }
+            let isSaved = try await contacts.contains { $0.id == profile.profile_id }
+            let isBlocked = conversation.isDirect ? try await ChatActivityService.directAccess(conversation.id).i_block : nil
+            guard !Task.isCancelled, session.userID == owner else { return }
+            saved = isSaved
+            blocked = isBlocked
+        } catch { if !Task.isCancelled, session.userID == owner { loadFailed = true } }
     }
 
     private func setSaved(_ value: Bool) async {

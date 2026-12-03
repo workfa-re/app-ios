@@ -60,7 +60,7 @@ extension View {
 }
 
 extension View {
-    func jobBridgeFeedHeader<Accessory: View>(_ title: String, @ViewBuilder accessory: @escaping () -> Accessory) -> some View {
+    func jobBridgeFeedHeader<Accessory: View>(_ title: String, background: Color = JobBridgeTheme.canvas, @ViewBuilder accessory: @escaping () -> Accessory) -> some View {
         self.safeAreaInset(edge: .top, spacing: 0) {
             HStack(spacing: 12) {
                 JobBridgeBrandHeading(title: title, isFeed: true)
@@ -70,7 +70,7 @@ extension View {
             .padding(.horizontal, 16)
             .padding(.top, 5)
             .padding(.bottom, 9)
-            .background(JobBridgeTheme.canvas.ignoresSafeArea(edges: .top))
+            .background(background.ignoresSafeArea(edges: .top))
         }
         .navigationTitle(title)
         #if os(iOS) || os(visionOS)

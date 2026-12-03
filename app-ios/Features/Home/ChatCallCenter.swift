@@ -2,6 +2,7 @@ import Combine
 import SwiftUI
 import Supabase
 #if os(iOS)
+import LiveKit
 import AVFAudio
 import AVFoundation
 #endif
@@ -23,7 +24,12 @@ nonisolated struct ChatCall: Identifiable, Decodable, Equatable {
     var foreground = true
     @Published var minimized = false
     @Published private(set) var systemRinging = false
-    @Published var meetingURL: URL?
+    @Published private(set) var partnerAvatar: URL?
+    @Published private(set) var connectedAt: Date?
+    @Published private(set) var mediaMessage: String?
+    private var detached = false
+    private var supplemental = false
+    private var closingRoomTask: Task<Void, Never>?
     private var customRing: UUID?
     private var inAppAudio = false
     @Published private(set) var speaker = false
@@ -37,6 +43,7 @@ nonisolated struct ChatCall: Identifiable, Decodable, Equatable {
     private var lastSuccess = Date.distantPast
     private var interfaceIsWatching = false
     #if os(iOS)
+    @Published private(set) var roomMedia: ChatRoomMedia?
     @Published private(set) var rtc: JobBridgeRTCMedia?
     private var audio: ChatCallAudio?
     #endif
@@ -99,10 +106,11 @@ nonisolated struct ChatCall: Identifiable, Decodable, Equatable {
                 let _: UUID = try await client.rpc("chat_start_call",params:["p_application_id": conversation.id,"p_device":device,"p_call":id]).execute().value
             } else {
                 await presence(true)
-                let _: UUID = try await client.rpc("chat_rtc_start",params:["p_application_id": conversation.id.uuidString,
+                let _: UUID = try await client.rpc("chat_rtc_start_shared",params:["p_application_id": conversation.id.uuidString,
                     "p_device":device.uuidString,"p_call":id.uuidString,"p_kind":kind]).execute().value
             }
             await refresh()
+            if call?.application_id == conversation.id { partnerAvatar = conversation.avatarURL }
         } catch { errorText = (error as? PostgrestError)?.message ?? "Kontakt gerade nicht erreichbar." }
     }
 
@@ -134,7 +142,8 @@ nonisolated struct ChatCall: Identifiable, Decodable, Equatable {
         busy=true; defer { busy=false }
         guard await permissions(video: call.kind == "video") else { await endFromSystem(); return false }
         do {
-            try await update(call, "accept")
+            if call.kind == nil { try await update(call, "accept") }
+            else { try await client.rpc("chat_rtc_accept_shared", params: ["p_call": call.id, "p_device": device]).execute() }
             #if os(iOS)
             if self.call?.id == call.id {
                 JobBridgeCallKit.shared.ring(nil)
@@ -164,13 +173,18 @@ nonisolated struct ChatCall: Identifiable, Decodable, Equatable {
     }
     func endFromSystem() async {
         guard let previous=call else { return }
+        let localOnly = detached
         reset()
+        guard !localOnly else { return }
         do { try await update(previous,"end") } catch { errorText="Die Verbindung wurde hier beendet." }
     }
     func reset() {
         ticket += 1; mediaTask?.cancel(); mediaTask=nil; mediaID=nil
+        closingRoomTask?.cancel(); closingRoomTask = nil
+        mediaMessage = nil; connectedAt = nil; partnerAvatar = nil; detached = false; supplemental = false
         #if os(iOS)
         if let call, call.kind != nil { JobBridgeCallKit.shared.ended(call.id) }
+        roomMedia?.stop(); roomMedia = nil
         rtc?.stop(); rtc=nil
         JobBridgeCallKit.shared.ring(nil)
         audio?.stop(); audio=nil
@@ -196,14 +210,18 @@ nonisolated struct ChatCall: Identifiable, Decodable, Equatable {
         muted=value
         #if os(iOS)
         audio?.setMuted(muted); rtc?.mute(muted)
+        if let roomMedia { Task { await roomMedia.setMuted(value) } }
         #endif
     }
     func toggleSpeaker() {
         #if os(iOS)
-        do {
-            try AVAudioSession.sharedInstance().overrideOutputAudioPort(speaker ? .none : .speaker)
-            speaker.toggle()
-        } catch { errorText = "Die Audioausgabe konnte nicht umgeschaltet werden." }
+        let enabled = !speaker
+        let id = call?.id
+        JobBridgeCallKit.shared.speaker(enabled) { [weak self] success in
+            guard let self, self.call?.id == id else { return }
+            if success { self.speaker = enabled }
+            else { self.mediaMessage = "Die Audioausgabe konnte nicht umgeschaltet werden." }
+        }
         #endif
     }
     private func permissions(video: Bool) async -> Bool {
@@ -240,6 +258,7 @@ nonisolated struct ChatCall: Identifiable, Decodable, Equatable {
     func mediaConnected(_ id: UUID) {
         guard call?.id == id, !connected else { return }
         connected = true
+        connectedAt = .now
         #if os(iOS)
         if call?.incoming == false { JobBridgeCallKit.shared.connected(id) }
         #endif
@@ -249,10 +268,11 @@ nonisolated struct ChatCall: Identifiable, Decodable, Equatable {
         await endFromSystem(); errorText = "Die Medienverbindung wurde unterbrochen."
     }
     private func refresh() async {
+        guard !detached else { return }
         ticket += 1; let version=ticket
         do {
             if let call, call.status == "active", Date.now.timeIntervalSince(lastKeep)>10 {
-                lastKeep = .now; try await update(call,"keep")
+                lastKeep = .now; try? await update(call,"keep")
             }
             var values: [ChatCall] = []
             do {
@@ -267,14 +287,19 @@ nonisolated struct ChatCall: Identifiable, Decodable, Equatable {
             lastSuccess = .now
             guard let next=values.first else {
                 if let previous = call {
-                    reset()
-                    if previous.status == "active", let link = try? await meeting(for: previous.id, action: "find"), call == nil {
-                        meetingURL = link
+                    #if os(iOS)
+                    if let engine = roomMedia, previous.status == "active" {
+                        detached = true
+                        // Let the SFU deliver participant departure before deciding whether a group remains.
+                        scheduleRoomDeparture(previous.id, engine: engine)
+                        return
                     }
+                    #endif
+                    reset()
                 }
                 return
             }
-            if call?.id != next.id { reset(); lastKeep = .now; meetingURL = nil }
+            if call?.id != next.id { reset(); lastKeep = .now }
             #if os(iOS)
             if next.incoming, next.status == "ringing", next.kind != nil {
                 if foreground, UIApplication.shared.applicationState == .active, !JobBridgeCallKit.shared.isReported(next.id) {
@@ -291,7 +316,11 @@ nonisolated struct ChatCall: Identifiable, Decodable, Equatable {
             }
             #endif
             if call != next {
+                let fresh = call?.id != next.id
                 call=next
+                if fresh && next.incoming {
+                    Task { await loadPartnerAvatar(next) }
+                }
                 #if os(iOS)
                 if next.kind != nil {
                     if next.status == "ringing", next.incoming {
@@ -313,10 +342,7 @@ nonisolated struct ChatCall: Identifiable, Decodable, Equatable {
             }
             #if os(iOS)
             if next.kind != nil && next.status == "active" {
-                if rtc == nil {
-                    let engine = JobBridgeRTCMedia(self,next)
-                    rtc = engine; mediaID = next.id; mediaTask = Task { await engine.start() }
-                }
+                if mediaID != next.id { beginMedia(next) }
                 rtc?.receive(next.remote_sdp)
             }
             #endif
@@ -325,7 +351,7 @@ nonisolated struct ChatCall: Identifiable, Decodable, Equatable {
                 mediaTask=Task { await stream(next.id) }
             }
         } catch {
-            if version == ticket, call != nil, Date.now.timeIntervalSince(lastSuccess)>16 {
+            if version == ticket, !detached, !connected, call != nil, Date.now.timeIntervalSince(lastSuccess)>16 {
                 reset(); errorText="Die Verbindung wurde unterbrochen."
             }
         }
@@ -342,31 +368,113 @@ nonisolated struct ChatCall: Identifiable, Decodable, Equatable {
     }
     #endif
 
-    func enterMeeting() async {
-        guard !busy, let current = call, current.status == "active" else { return }
+    private func loadPartnerAvatar(_ current: ChatCall) async {
+        async let direct = try? ChatActivityService.directInbox(offset: 0, limit: 1, matching: current.application_id)
+        async let application = try? JobBridgeMemberData().conversations(offset: 0, matching: current.application_id)
+        let (personal, job) = await (direct, application)
+        let candidates = (personal ?? []) + (job ?? [])
+        guard call?.id == current.id else { return }
+        partnerAvatar = candidates.first(where: { $0.id == current.application_id })?.avatarURL
+    }
+
+    #if os(iOS)
+    private func beginMedia(_ call: ChatCall) {
+        mediaID = call.id
+        mediaMessage = nil
+        mediaTask = Task {
+            do {
+                let route: MeetingTransport = try await ChatMeetingService.request("transport", call: call.id, device: device)
+                guard self.call?.id == call.id, !Task.isCancelled else { return }
+                if route.transport == "peer" {
+                    let engine = JobBridgeRTCMedia(self, call)
+                    rtc = engine
+                    await engine.start()
+                } else if let info = route.meeting {
+                    try await join(info, call: call)
+                } else { throw URLError(.cannotParseResponse) }
+            } catch {
+                if self.call?.id == call.id && !Task.isCancelled {
+                    roomMedia?.stop(); roomMedia = nil
+                    mediaMessage = "Die Verbindung konnte nicht aufgebaut werden."
+                }
+            }
+        }
+    }
+
+    private func join(_ info: CallMeeting, call: ChatCall) async throws {
+        let engine = ChatRoomMedia(info: info, center: self, call: call.id)
+        roomMedia = engine
+        try await engine.connect(device: device, microphone: !supplemental && !muted, video: !supplemental && call.kind == "video")
+    }
+
+    func retryMedia() {
+        guard let call, mediaMessage != nil, !connected else { return }
+        if supplemental {
+            let id = roomMedia?.info.meetingId ?? call.id
+            reset()
+            Task { await openMeeting(id) }
+        } else { beginMedia(call) }
+    }
+
+    func roomMuteFailed(_ id: UUID, actualMuted: Bool) {
+        guard call?.id == id else { return }
+        muted = actualMuted
+        mediaMessage = "Das Mikrofon konnte nicht umgeschaltet werden."
+    }
+
+    func roomParticipantsChanged(_ id: UUID, count: Int) {
+        guard detached, !supplemental, call?.id == id, let engine = roomMedia else { return }
+        if count == 0 { scheduleRoomDeparture(id, engine: engine) }
+    }
+
+    private func scheduleRoomDeparture(_ id: UUID, engine: ChatRoomMedia) {
+        closingRoomTask?.cancel()
+        closingRoomTask = Task {
+            do { try await Task.sleep(for: .seconds(3)) } catch { return }
+            guard call?.id == id, roomMedia === engine, !engine.reconnecting else { return }
+            if engine.room.remoteParticipants.isEmpty { reset() }
+        }
+    }
+    #endif
+
+    func openMeeting(_ id: UUID) async {
+        #if os(iOS)
+        if roomMedia?.info.meetingId == id { minimized = false; return }
+        guard call == nil, !busy else { errorText = "Beende zuerst deinen aktuellen Anruf."; return }
         busy = true
         defer { busy = false }
         do {
-            let link = try await meeting(for: current.id, action: "create")
-            guard call?.id == current.id else { return }
-            await endFromSystem()
-            meetingURL = link
-        } catch { errorText = "Der Meetingraum konnte nicht geöffnet werden. Dein Anruf läuft weiter." }
+            let info: CallMeeting = try await ChatMeetingService.request("resolve", meeting: id)
+            guard call == nil, !Task.isCancelled else { return }
+            let name = info.members.filter { $0.id != client.auth.currentSession?.user.id }.map(\.name).prefix(2).joined(separator: ", ")
+            let local = ChatCall(id: id, application_id: id, incoming: false, status: "active",
+                                 partner_name: name.isEmpty ? "Meeting" : name, kind: "audio", remote_sdp: nil)
+            reset()
+            detached = true; supplemental = true
+            call = local; muted = true; mediaID = local.id
+            inAppAudio = true
+            JobBridgeCallKit.shared.activateInAppAudio { [weak self] in
+                guard let self, self.call?.id == id else { return }
+                self.mediaMessage = "Die Audioausgabe ist gerade nicht verfügbar."
+            }
+            try await join(info, call: local)
+        } catch {
+            if call?.id == id { reset() }
+            errorText = "Das Meeting ist nicht verfügbar. Prüfe, ob du mit dem eingeladenen Konto angemeldet bist."
+        }
+        #endif
     }
 
-    private func meeting(for id: UUID, action: String) async throws -> URL {
-        let session = try await client.auth.session
-        var request = URLRequest(url: URL(string: "https://app.workfa.re/api/chat/meetings")!)
-        request.httpMethod = "POST"
-        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.setValue("Bearer " + session.accessToken, forHTTPHeaderField: "Authorization")
-        request.httpBody = try JSONEncoder().encode(["action": action, "callId": id.uuidString])
-        let (body, response) = try await URLSession.shared.data(for: request)
-        struct MeetingResponse: Decodable { let meetingId: UUID }
-        guard let http = response as? HTTPURLResponse, http.statusCode == 200,
-              client.auth.currentSession?.user.id == session.user.id else { throw URLError(.userAuthenticationRequired) }
-        let meeting = try JSONDecoder().decode(MeetingResponse.self, from: body)
-        return URL(string: "https://app.workfa.re/app-home/meeting/" + meeting.meetingId.uuidString.lowercased())!
+    func closeMeeting() async {
+        #if os(iOS)
+        guard !busy, let roomMedia, roomMedia.info.canManage else { return }
+        busy = true
+        defer { busy = false }
+        do {
+            let _: CallMeeting = try await ChatMeetingService.request("close", meeting: roomMedia.info.meetingId)
+            if self.roomMedia === roomMedia { await end() }
+        } catch { mediaMessage = "Das Meeting konnte nicht beendet werden." }
+        #endif
     }
 
     private func stream(_ id: UUID) async {
@@ -422,125 +530,3 @@ nonisolated struct ChatCall: Identifiable, Decodable, Equatable {
         #endif
     }
 }
-
-struct ChatCallPresentation: View {
-    @ObservedObject var center: ChatCallCenter
-    var body: some View {
-        if let call=center.call { ChatCallOverlay(center:center,call:call) }
-    }
-}
-
-struct ChatCallOverlay: View {
-    @ObservedObject var center: ChatCallCenter
-    let call: ChatCall
-    @State private var connectedAt: Date?
-
-    var body: some View {
-        VStack(spacing: 20) {
-            if call.status == "active" {
-                HStack {
-                    Button { center.minimized = true } label: { Image(systemName: "chevron.down") }
-                        .buttonStyle(.glass).buttonBorderShape(.circle).accessibilityLabel("Anruf verkleinern")
-                    Spacer()
-                    if let connectedAt { Text(connectedAt, style: .timer).monospacedDigit().foregroundStyle(.secondary).fixedSize() }
-                }
-            }
-            Spacer(minLength: 0)
-            #if os(iOS)
-            if let media = center.rtc {
-                CallVisualStage(media: media, name: call.partner_name)
-            } else { identity }
-            #else
-            identity
-            #endif
-            VStack(spacing: 6) {
-                Text(verbatim: call.partner_name).font(.largeTitle.bold()).multilineTextAlignment(.center)
-                Text(call.status == "active" ? (center.connected ? "Verbunden" : "Verbindung wird aufgebaut …") :
-                     call.incoming ? "Eingehender Anruf" : "Es klingelt …")
-                    .foregroundStyle(.secondary)
-                    .accessibilityAddTraits(.updatesFrequently)
-            }
-            Spacer(minLength: 4)
-            if call.status == "active" {
-                ViewThatFits(in: .horizontal) {
-                    HStack { audioControls }
-                    VStack { audioControls }
-                }
-                #if os(iOS)
-                if let media = center.rtc { CallVisualControls(media: media) }
-                #endif
-                if call.kind != nil {
-                    Button { Task { await center.enterMeeting() } } label: {
-                        Label("Ins Meeting wechseln", systemImage: "person.2").font(.subheadline.weight(.semibold))
-                    }.buttonStyle(.glass).disabled(center.busy)
-                }
-            }
-            HStack(spacing: 14) {
-                if call.incoming, call.status == "ringing" {
-                    Button { Task { await center.accept() } } label: {
-                        Label("Annehmen", systemImage: "phone.fill").frame(minHeight: 38)
-                    }.tint(.green).disabled(center.busy)
-                }
-                Button { Task { await center.end() } } label: {
-                    Label(call.status == "ringing" && call.incoming ? "Ablehnen" : "Auflegen", systemImage: "phone.down.fill")
-                        .frame(minHeight: 38)
-                }.tint(.red)
-            }.buttonStyle(.glassProminent).padding(.bottom, 8)
-        }.padding(22).frame(maxWidth: 600, maxHeight: .infinity)
-        .frame(maxWidth: .infinity).background(JobBridgeTheme.canvas.ignoresSafeArea()).interactiveDismissDisabled()
-        .onChange(of: center.connected, initial: true) { _, available in
-            if available && connectedAt == nil { connectedAt = .now }
-        }
-    }
-
-    private var identity: some View { CallMonogram(name: call.partner_name) }
-
-    @ViewBuilder private var audioControls: some View {
-        Button { center.toggleMute() } label: {
-            Label(center.muted ? "Ton ein" : "Stumm", systemImage: center.muted ? "mic.slash.fill" : "mic.fill")
-        }
-        .buttonStyle(.glass).accessibilityValue(center.muted ? "Ein" : "Aus")
-        Button { center.toggleSpeaker() } label: {
-            Label("Lautsprecher", systemImage: center.speaker ? "speaker.wave.3.fill" : "speaker.wave.2")
-        }.buttonStyle(.glass).accessibilityValue(center.speaker ? "Ein" : "Aus")
-    }
-}
-
-private struct CallMonogram: View {
-    let name: String
-    var body: some View {
-        Text(verbatim: name.split(separator: " ").prefix(2).compactMap { $0.first }.map(String.init).joined().uppercased())
-            .font(.system(.largeTitle, design: .rounded).weight(.semibold)).foregroundStyle(JobBridgeTheme.buttonBlue)
-            .frame(width: 92, height: 92).background(JobBridgeTheme.buttonBlue.opacity(0.10), in: .circle).accessibilityHidden(true)
-    }
-}
-
-#if os(iOS)
-private struct CallVisualStage: View {
-    @ObservedObject var media: JobBridgeRTCMedia
-    let name: String
-    var body: some View {
-        if media.visual != .off || media.remoteVisual != .off {
-            JobBridgeRTCMediaView(media: media).frame(maxHeight: 280).clipShape(.rect(cornerRadius: 18))
-                .accessibilityLabel(media.remoteVisual == .screen ? "Geteilter Bildschirm" : "Videobild")
-        } else { CallMonogram(name: name) }
-    }
-}
-
-private struct CallVisualControls: View {
-    @ObservedObject var media: JobBridgeRTCMedia
-    var body: some View {
-        VStack(spacing: 6) {
-            HStack {
-                Button { Task { await media.setVisual(media.visual == .camera ? .off : .camera) } } label: {
-                    Label(media.visual == .camera ? "Kamera aus" : "Kamera ein", systemImage: media.visual == .camera ? "video.fill" : "video")
-                }
-                Button { Task { await media.setVisual(media.visual == .screen ? .off : .screen) } } label: {
-                    Label(media.visual == .screen ? "Teilen beenden" : "JobBridge teilen", systemImage: "rectangle.on.rectangle")
-                }.accessibilityHint("Teilt den Bildschirm dieser App mit deinem Gesprächspartner.")
-            }.buttonStyle(.glass).disabled(media.switchingVisual).font(.subheadline)
-            if let message = media.visualError { Text(verbatim: message).font(.footnote).foregroundStyle(.secondary) }
-        }
-    }
-}
-#endif

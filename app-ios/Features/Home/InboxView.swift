@@ -10,17 +10,16 @@ struct InboxView: View {
     @State private var failed = false
     @State private var request = UUID()
     @State private var query = ""
-    @State private var archiveQuery = ""
-    @State private var archive = false
+    let archived: Bool
+    let navigate: (MemberDestination) -> Void
     @State private var composing = false
     @State private var picked: MemberConversation?
-    @Binding var selected: MemberConversation?
-    @State private var selectedArchived: MemberConversation?
     @State private var deletion: MemberConversation?
     @AppStorage private var localData: Data
 
-    init(userID: UUID, inboxRevision: Int = 0, selected: Binding<MemberConversation?>) {
-        self._selected = selected
+    init(userID: UUID, inboxRevision: Int = 0, archived: Bool = false, navigate: @escaping (MemberDestination) -> Void) {
+        self.archived = archived
+        self.navigate = navigate
         self.userID = userID
         self.inboxRevision = inboxRevision
         _localData = AppStorage(wrappedValue: Data(), ChatLocalState.key(userID))
@@ -28,9 +27,16 @@ struct InboxView: View {
 
     private var local: ChatLocalState { ChatLocalState(data: localData) }
 
-    var body: some View {
-        listing(archived: false, search: $query)
-            .jobBridgeFeedHeader("Chats") {
+    @ViewBuilder private var inbox: some View {
+        if archived {
+            listing(archived: true, search: $query)
+                .navigationTitle("Archiviert")
+                #if os(iOS) || os(visionOS)
+                .toolbar(.visible, for: .navigationBar)
+                #endif
+        } else {
+            listing(archived: false, search: $query)
+            .jobBridgeFeedHeader("Chats", background: JobBridgeTheme.fieldSurface) {
                 Button { composing = true } label: {
                     Image(systemName: "plus").font(.title3.weight(.semibold))
                         .frame(width: 44, height: 44)
@@ -40,17 +46,13 @@ struct InboxView: View {
                 .glassEffect(.regular.interactive(), in: .circle)
                 .accessibilityLabel("Neue Nachricht").accessibilityIdentifier("inbox.compose")
             }
-            .navigationDestination(isPresented: $archive) {
-                listing(archived: true, search: $archiveQuery)
-                    .navigationTitle("Archiviert")
-                    #if os(iOS) || os(visionOS)
-                    .toolbar(.visible, for: .navigationBar)
-                    #endif
-                    .navigationDestination(item: $selectedArchived, destination: thread)
-            }
-            .navigationDestination(item: $selected, destination: thread)
+        }
+    }
+
+    var body: some View {
+        inbox
             .sheet(isPresented: $composing, onDismiss: {
-                if let picked { selected = picked; self.picked = nil }
+                if let picked { self.picked = nil; navigate(.chat(picked)) }
             }) {
                 ChatRecipientPicker { picked = $0; composing = false }
             }
@@ -70,14 +72,9 @@ struct InboxView: View {
                 if loaded { await reload() }
                 while !Task.isCancelled {
                     do { try await Task.sleep(for: .seconds(15)) } catch { return }
-                    if selected == nil, selectedArchived == nil, !composing { await reload(firstPageOnly: loaded && !failed) }
+                    if !composing { await reload(firstPageOnly: loaded && !failed) }
                 }
             }
-    }
-
-    private func thread(_ conversation: MemberConversation) -> some View {
-        ConversationView(conversation: conversation, userID: userID) { Task { await reload() } }
-            .id(conversation.id)
     }
 
     private func listing(archived: Bool, search: Binding<String>) -> some View {
@@ -102,7 +99,7 @@ struct InboxView: View {
             .listRowInsets(.init(top: 4, leading: 18, bottom: 10, trailing: 18)).listRowSeparator(.hidden)
 
             if !archived {
-                Button { archiveQuery = ""; archive = true } label: {
+                Button { navigate(.archive) } label: {
                     HStack(spacing: 12) {
                         Image(systemName: "archivebox").frame(width: 50)
                         Text("Archiviert").font(.body.weight(.semibold))
@@ -120,7 +117,7 @@ struct InboxView: View {
             }
             ForEach(visible) { conversation in
                 Button {
-                    if archived { selectedArchived = conversation } else { selected = conversation }
+                    navigate(.chat(conversation))
                 } label: {
                     ChatRecipientRow(conversation: conversation, showsPreview: true)
                         .contentShape(.rect)

@@ -30,6 +30,13 @@ struct ChatReceipt: View {
 }
 
 struct ChatBubble: View {
+    @EnvironmentObject private var calls: ChatCallCenter
+    private var meetingID: UUID? {
+        let prefix="Zum Anruf beitreten\nhttps://app.workfa.re/app-home/meeting/"
+        guard message.content.hasPrefix(prefix) else { return nil }
+        return UUID(uuidString:String(message.content.dropFirst(prefix.count)))
+    }
+
     let message: MemberMessage
     let direct: Bool
     let own: Bool
@@ -80,6 +87,11 @@ struct ChatBubble: View {
             VStack(alignment: .trailing, spacing: 3) {
                 Text("Nachricht gelöscht").italic().foregroundStyle(.secondary)
                 ChatReceipt(message: message, own: own)
+            }
+        } else if let meetingID {
+            VStack(alignment:.trailing,spacing:3) {
+                Button("Zum Anruf beitreten") { Task { await calls.openMeeting(meetingID) } }
+                ChatReceipt(message:message,own:own)
             }
         } else if let (kind,url) = ChatSharedLink.parse(message.content), kind == .photo {
             VStack(alignment: .trailing, spacing: 3) {

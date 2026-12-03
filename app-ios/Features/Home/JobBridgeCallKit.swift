@@ -1,6 +1,7 @@
 #if os(iOS)
 import AVFAudio
 import CallKit
+import LiveKit
 import UIKit
 @preconcurrency import WebRTC
 
@@ -23,6 +24,7 @@ import UIKit
         super.init()
         provider.setDelegate(self, queue: .main)
         RTCAudioSession.sharedInstance().useManualAudio = true
+        audio.prepareRoomEngine()
     }
 
     func isReported(_ id: UUID) -> Bool { reported.contains(id) }
@@ -41,6 +43,9 @@ import UIKit
     }
 
     func deactivateInAppAudio() { audio.deactivate() }
+    func speaker(_ enabled: Bool, completion: @escaping @MainActor @Sendable (Bool) -> Void) {
+        audio.speaker(enabled, completion: completion)
+    }
 
     private func info(_ name: String, video: Bool) -> CXCallUpdate {
         let value = CXCallUpdate()
@@ -163,6 +168,21 @@ private nonisolated final class CallAudioLifecycle: @unchecked Sendable {
         }
     }
 
+    func prepareRoomEngine() {
+        queue.async {
+            AudioManager.shared.audioSession.isAutomaticConfigurationEnabled = false
+            try? AudioManager.shared.setEngineAvailability(.none)
+        }
+    }
+
+    func speaker(_ enabled: Bool, completion: @escaping @MainActor @Sendable (Bool) -> Void) {
+        queue.async {
+            do {
+                try AVAudioSession.sharedInstance().overrideOutputAudioPort(enabled ? .speaker : .none)
+                Task { @MainActor in completion(true) }
+            } catch { Task { @MainActor in completion(false) } }
+        }
+    }
     func configure() {
         queue.async { try? self.configureSession() }
     }
@@ -194,6 +214,7 @@ private nonisolated final class CallAudioLifecycle: @unchecked Sendable {
     private func setWebRTCAudio(_ active: Bool) {
         let session = AVAudioSession.sharedInstance()
         let media = RTCAudioSession.sharedInstance()
+        try? AudioManager.shared.setEngineAvailability(active ? .default : .none)
         if active {
             media.audioSessionDidActivate(session)
             media.isAudioEnabled = true

@@ -93,7 +93,7 @@ final class JobBridgeSessionStore: ObservableObject {
         profileUnavailable = false
         do {
             let response: MemberProfile = try await client.from("profiles")
-                .select("fullName:full_name,avatar:avatar_url,marketID:market_id,accountType:account_type,city,lat,lng,bio,skills,interests,availability:availability_note")
+                .select("fullName:full_name,avatar:avatar_url,marketID:market_id,accountType:account_type,city,lat,lng,bio,skills,interests,availability:availability_note,street,houseNumber:house_number,zip,companyName:company_name,providerKind:provider_kind,country,joined:created_at,verification:provider_verification_status")
                 .eq("id", value: id)
                 .single()
                 .execute().value
@@ -135,6 +135,14 @@ nonisolated struct MemberProfile: Decodable, Hashable, Sendable {
     var skills: String?
     var interests: String?
     var availability: String?
+    var street: String?
+    var houseNumber: String?
+    var zip: String?
+    var companyName: String?
+    var providerKind: String?
+    var country: String?
+    var joined: Date?
+    var verification: String?
     var isProvider: Bool { accountType == "job_provider" }
 }
 

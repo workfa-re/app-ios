@@ -1,5 +1,13 @@
 import SwiftUI
 
+enum MemberDestination: Hashable {
+    case job(MemberJob)
+    case provider(JobCreator)
+    case pay
+    case chat(MemberConversation)
+    case archive
+}
+
 struct HomeView: View {
     private enum MemberTab: Hashable {
         case jobs, messages, settings, profile
@@ -12,10 +20,10 @@ struct HomeView: View {
     @State private var selectedTab: MemberTab = .jobs
     @State private var avatar: ProfileAvatarImages?
     @State private var inboxRevision = 0
-    @State private var selectedConversation: MemberConversation?
+    @State private var jobRevision = 0
+    @State private var navigationPath: [MemberDestination] = []
     #if os(iOS)
     @ObservedObject private var notifications = JobBridgeNotifications.shared
-    @State private var inboxStackID = UUID()
     @State private var selectedNotice: PushDestination?
     @State private var inaccessiblePush = false
     #endif
@@ -25,44 +33,35 @@ struct HomeView: View {
         return nil
     }
 
-    var body: some View {
-        TabView(selection: $selectedTab) {
-            Tab(value: MemberTab.jobs) {
-                NavigationStack {
-                    JobsView(userID: userID) { inboxRevision += 1 }
-                }
-            } label: {
-                tabLabel("Jobs finden", for: .jobs, symbol: "briefcase")
-            }
-            .accessibilityIdentifier("tab.jobs")
-
-            Tab(value: MemberTab.messages) {
-                NavigationStack {
-                    InboxView(userID: userID, inboxRevision: inboxRevision, selected: $selectedConversation)
-                }
-                #if os(iOS)
-                .id(inboxStackID)
-                #endif
-            } label: {
-                tabLabel("Chats", for: .messages, symbol: "bubble.left")
-            }
-            .accessibilityIdentifier("tab.messages")
-
-            Tab(value: MemberTab.settings) {
-                NavigationStack { MemberSettingsView().jobBridgeFeedHeader("Mehr") { EmptyView() } }
-            } label: {
-                tabLabel("Mehr", for: .settings, symbol: "ellipsis.circle")
-            }
-            .accessibilityIdentifier("tab.settings")
-
-            Tab(value: MemberTab.profile, role: profileRole) {
-                NavigationStack { MemberProfileView(photo: currentAvatar?.photo).jobBridgeNavigationTitle("Mein Profil") }
-            } label: {
-                tabLabel("Profil", for: .profile, symbol: "person", photo: currentAvatar?.tabIcon)
-            }
-            .accessibilityLabel("Mein Profil")
-            .accessibilityIdentifier("tab.profile")
+    private var navigation: some View {
+        NavigationStack(path: $navigationPath) {
+            tabs.navigationDestination(for: MemberDestination.self, destination: destination)
         }
+    }
+
+    private func push(_ target: MemberDestination) { navigationPath.append(target) }
+
+    @ViewBuilder private func destination(_ target: MemberDestination) -> some View {
+        switch target {
+        case let .job(job):
+            if let profile = session.profile {
+                JobDetailView(job: job, profile: profile) { _ in
+                    jobRevision += 1
+                    inboxRevision += 1
+                }
+            }
+        case let .provider(creator): JobProviderProfileView(creator: creator)
+        case .pay: WorkfarePayView().jobBridgeNavigationTitle("JobBridge Pay")
+        case let .chat(chat):
+            ConversationView(conversation: chat, userID: userID) { inboxRevision += 1 }
+                .id(chat.id)
+        case .archive:
+            InboxView(userID: userID, inboxRevision: inboxRevision, archived: true, navigate: push)
+        }
+    }
+
+    var body: some View {
+        navigation
         .environmentObject(calls)
         .task(id: scenePhase == .background && calls.call?.status != "active") {
             if scenePhase != .background || calls.call?.status == "active" { await calls.watch(userID) }
@@ -94,25 +93,21 @@ struct HomeView: View {
         .safeAreaInset(edge: .top, spacing: 0) {
             if calls.minimized, let call = calls.call {
                 Button { calls.minimized = false } label: {
-                    Label(call.partner_name, systemImage: "phone.fill").font(.subheadline.weight(.semibold))
-                        .frame(maxWidth: .infinity).frame(minHeight: 44)
-                }.buttonStyle(.borderedProminent).tint(JobBridgeTheme.buttonBlue)
-                .accessibilityHint("Öffnet den laufenden Anruf.")
-            }
-        }
-        .sheet(isPresented: Binding(get: { calls.meetingURL != nil }, set: { if !$0 { calls.meetingURL = nil } })) {
-            if let url = calls.meetingURL {
-                NavigationStack {
-                    VStack(alignment: .leading, spacing: 18) {
-                        Image(systemName: "person.2.fill").font(.largeTitle).foregroundStyle(JobBridgeTheme.buttonBlue)
-                        Text("Im Meeting fortfahren").font(.title.bold())
-                        Text("Öffne den Raum mit deinem JobBridge-Konto. Über denselben Link kannst du ein weiteres Gerät hinzufügen.")
-                            .foregroundStyle(.secondary)
-                        Link("Meeting öffnen", destination: url).buttonStyle(.glassProminent)
-                        ShareLink(item: url) { Label("Meetinglink teilen", systemImage: "square.and.arrow.up") }
-                    }.frame(maxWidth: .infinity, alignment: .leading).padding(24)
-                    .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Schließen") { calls.meetingURL = nil } } }
-                }.presentationDetents([.medium, .large])
+                    HStack(spacing: 9) {
+                        Image(systemName: "phone.fill").imageScale(.small)
+                        Text(verbatim: call.partner_name).fontWeight(.semibold).lineLimit(1)
+                        Spacer(minLength: 4)
+                        Image(systemName: "chevron.down").imageScale(.small)
+                    }
+                    .font(.subheadline)
+                    .padding(.horizontal, 18)
+                    .frame(maxWidth: .infinity, minHeight: 44)
+                    .contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(.white)
+                .background(JobBridgeTheme.buttonBlue.ignoresSafeArea(edges: .top))
+                .accessibilityLabel("Zurück zum Anruf mit " + call.partner_name)
             }
         }
         .fullScreenCover(isPresented:Binding(get:{ calls.call != nil && !calls.systemRinging && !calls.minimized },set:{ _ in })) {
@@ -152,9 +147,8 @@ struct HomeView: View {
                     return
                 }
                 selectedNotice = nil
-                inboxStackID = UUID()
-                selectedConversation = chat
                 selectedTab = .messages
+                navigationPath = [.chat(chat)]
                 await notifications.markOpened(destination)
             } catch {
                 if !Task.isCancelled, session.userID == userID { inaccessiblePush = true }
@@ -162,6 +156,33 @@ struct HomeView: View {
         }
     }
     #endif
+
+    // Pushing a detail moves the whole tab container, keeping the bar attached to the
+    // homepage for the full interactive back gesture, including a cancelled swipe.
+    private var tabs: some View {
+        TabView(selection: $selectedTab) {
+            Tab(value: MemberTab.jobs) {
+                JobsView(userID: userID, revision: jobRevision, navigate: push)
+            } label: { tabLabel("Jobs finden", for: .jobs, symbol: "briefcase") }
+            .accessibilityIdentifier("tab.jobs")
+
+            Tab(value: MemberTab.messages) {
+                InboxView(userID: userID, inboxRevision: inboxRevision, navigate: push)
+            } label: { tabLabel("Chats", for: .messages, symbol: "bubble.left") }
+            .accessibilityIdentifier("tab.messages")
+
+            Tab(value: MemberTab.settings) {
+                MemberSettingsView().jobBridgeFeedHeader("Mehr") { EmptyView() }
+            } label: { tabLabel("Mehr", for: .settings, symbol: "ellipsis.circle") }
+            .accessibilityIdentifier("tab.settings")
+
+            Tab(value: MemberTab.profile, role: profileRole) {
+                MemberProfileView(photo: currentAvatar?.photo).jobBridgeNavigationTitle("Mein Profil")
+            } label: { tabLabel("Profil", for: .profile, symbol: "person", photo: currentAvatar?.tabIcon) }
+            .accessibilityLabel("Mein Profil")
+            .accessibilityIdentifier("tab.profile")
+        }
+    }
 
     private var currentAvatar: ProfileAvatarImages? {
         avatar?.url == session.avatarURL ? avatar : nil
@@ -222,11 +243,12 @@ private struct MemberSettingsView: View {
             if let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String,
                let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String {
                 Section("Über JobBridge") {
-                    if let license = Bundle.main.url(forResource:"SupabaseLicense",withExtension:"txt") {
-                        NavigationLink("Open-Source-Lizenzen") {
-                            ScrollView { Text((try? String(contentsOf:license,encoding:.utf8)) ?? "")
-                                .font(.body).textSelection(.enabled).padding() }.navigationTitle("Supabase Swift")
+                    NavigationLink("Open-Source-Lizenzen") {
+                        List {
+                            license("Supabase Swift", resource: "SupabaseLicense")
+                            license("LiveKit und WebRTC", resource: "CallSDKLicenses")
                         }
+                        .navigationTitle("Open-Source-Lizenzen")
                     }
                     LabeledContent("Version") { Text(verbatim: "\(version) (\(build))") }
                 }
@@ -236,4 +258,17 @@ private struct MemberSettingsView: View {
         .scrollContentBackground(.hidden)
         .background(JobBridgeTheme.canvas)
     }
+
+    @ViewBuilder private func license(_ title: String, resource: String) -> some View {
+        if let file = Bundle.main.url(forResource: resource, withExtension: "txt") {
+            NavigationLink(title) {
+                ScrollView {
+                    Text((try? String(contentsOf: file, encoding: .utf8)) ?? "")
+                        .font(.body).textSelection(.enabled).padding()
+                }
+                .navigationTitle(title)
+            }
+        }
+    }
+
 }

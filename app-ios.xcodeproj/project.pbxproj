@@ -20,6 +20,7 @@
 
 /* Begin PBXBuildFile section */
 		8EA04A0B2F80000000EF1101 /* WebRTC in Frameworks */ = {isa = PBXBuildFile; productRef = 8EA04A0B2F80000000EF1102 /* WebRTC */; };
+		8EA04A0B2F80000000EF1201 /* LiveKit in Frameworks */ = {isa = PBXBuildFile; productRef = 8EA04A0B2F80000000EF1202 /* LiveKit */; };
 		7A4E6B0A2F72C5B000C9A1D0 /* Supabase in Frameworks */ = {isa = PBXBuildFile; productRef = 7A4E6B092F72C5B000C9A1D0 /* Supabase */; };
 		83B7CBDE261203120000000D /* NotificationService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 83B7CBDE261203120000000B; };
 		83B7CBDE261203120000000E /* CommunicationContext.swift in Sources */ = {isa = PBXBuildFile; fileRef = 83B7CBDE261203120000000C; };
@@ -61,6 +62,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				8EA04A0B2F80000000EF1101 /* WebRTC in Frameworks */,
+				8EA04A0B2F80000000EF1201 /* LiveKit in Frameworks */,
 				7A4E6B0A2F72C5B000C9A1D0 /* Supabase in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -110,6 +112,7 @@
 			name = "app-ios";
 			packageProductDependencies = (
 				8EA04A0B2F80000000EF1102 /* WebRTC */,
+				8EA04A0B2F80000000EF1202 /* LiveKit */,
 				7A4E6B092F72C5B000C9A1D0 /* Supabase */,
 			);
 			productName = JobBridge;
@@ -153,6 +156,7 @@
 			minimizedProjectReferenceProxies = 1;
 			packageReferences = (
 				8EA04A0B2F80000000EF1103 /* WebRTC */,
+				8EA04A0B2F80000000EF1203 /* LiveKit */,
 				7A4E6B082F72C5B000C9A1D0 /* XCRemoteSwiftPackageReference "supabase-swift" */,
 			);
 			preferredProjectObjectVersion = 77;
@@ -311,7 +315,7 @@
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				"CODE_SIGN_ENTITLEMENTS[sdk=iphoneos*]" = JobBridgePush.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 30;
+				CURRENT_PROJECT_VERSION = 31;
 				DEVELOPMENT_TEAM = FNMV4445HQ;
 				ENABLE_APP_SANDBOX = YES;
 				ENABLE_HARDENED_RUNTIME = YES;
@@ -359,7 +363,7 @@
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				"CODE_SIGN_ENTITLEMENTS[sdk=iphoneos*]" = JobBridgePush.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 30;
+				CURRENT_PROJECT_VERSION = 31;
 				DEVELOPMENT_TEAM = FNMV4445HQ;
 				ENABLE_APP_SANDBOX = YES;
 				ENABLE_HARDENED_RUNTIME = YES;
@@ -406,7 +410,7 @@
 				APPLICATION_EXTENSION_API_ONLY = YES;
 				CODE_SIGN_ENTITLEMENTS = JobBridgeNotificationService/Service.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 30;
+				CURRENT_PROJECT_VERSION = 31;
 				DEVELOPMENT_TEAM = FNMV4445HQ;
 				INFOPLIST_FILE = JobBridgeNotificationService/Info.plist;
 				IPHONEOS_DEPLOYMENT_TARGET = 26.2;
@@ -428,7 +432,7 @@
 				APPLICATION_EXTENSION_API_ONLY = YES;
 				CODE_SIGN_ENTITLEMENTS = JobBridgeNotificationService/Service.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 30;
+				CURRENT_PROJECT_VERSION = 31;
 				DEVELOPMENT_TEAM = FNMV4445HQ;
 				INFOPLIST_FILE = JobBridgeNotificationService/Info.plist;
 				IPHONEOS_DEPLOYMENT_TARGET = 26.2;
@@ -470,6 +474,7 @@
 
 /* Begin XCRemoteSwiftPackageReference section */
 		8EA04A0B2F80000000EF1103 /* WebRTC */ = {isa = XCRemoteSwiftPackageReference; repositoryURL = "https://github.com/stasel/WebRTC.git"; requirement = {kind = exactVersion; version = 158.0.0; }; };
+		8EA04A0B2F80000000EF1203 /* LiveKit */ = {isa = XCRemoteSwiftPackageReference; repositoryURL = "https://github.com/livekit/client-sdk-swift.git"; requirement = {kind = exactVersion; version = 2.20.1; }; };
 		7A4E6B082F72C5B000C9A1D0 /* XCRemoteSwiftPackageReference "supabase-swift" */ = {
 			isa = XCRemoteSwiftPackageReference;
 			repositoryURL = "https://github.com/supabase/supabase-swift.git";
@@ -482,6 +487,7 @@
 
 /* Begin XCSwiftPackageProductDependency section */
 		8EA04A0B2F80000000EF1102 /* WebRTC */ = {isa = XCSwiftPackageProductDependency; package = 8EA04A0B2F80000000EF1103 /* WebRTC */; productName = WebRTC; };
+		8EA04A0B2F80000000EF1202 /* LiveKit */ = {isa = XCSwiftPackageProductDependency; package = 8EA04A0B2F80000000EF1203 /* LiveKit */; productName = LiveKit; };
 		7A4E6B092F72C5B000C9A1D0 /* Supabase */ = {
 			isa = XCSwiftPackageProductDependency;
 			package = 7A4E6B082F72C5B000C9A1D0 /* XCRemoteSwiftPackageReference "supabase-swift" */;
