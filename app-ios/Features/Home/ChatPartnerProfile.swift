@@ -12,7 +12,6 @@ struct ChatPartnerProfile: View {
     @State private var confirmBlock = false
     @State private var loadFailed = false
     @State private var notice: String?
-    @ScaledMetric(relativeTo: .title) private var portraitSize: CGFloat = 88
 
     private var name: String { person?.name ?? conversation.partner ?? "Kontakt" }
     private var identity: MemberConversation {
@@ -24,9 +23,9 @@ struct ChatPartnerProfile: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 30) {
                 VStack(alignment: .leading, spacing: 16) {
-                    ProfileIdentityHeading(name: name, role: person?.role, city: person?.city) {
+                    ProfileIdentityHeading(name: name, role: person?.role, city: person?.city) { size in
                         ProfilePortraitButton(url: identity.avatarURL, name: name) {
-                            ChatAvatar(conversation: identity, size: min(112, portraitSize))
+                            ChatAvatar(conversation: identity, size: size)
                         }
                     }
                     contactButton

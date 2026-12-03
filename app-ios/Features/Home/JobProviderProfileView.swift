@@ -8,9 +8,9 @@ struct JobProviderProfileView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 26) {
                 VStack(alignment: .leading, spacing: 14) {
-                    ProfileIdentityHeading(name: creator.name, role: creator.company_name?.isEmpty == false ? "Unternehmen" : "Jobanbieter", city: location.isEmpty ? nil : location) {
+                    ProfileIdentityHeading(name: creator.name, role: creator.company_name?.isEmpty == false ? "Unternehmen" : "Jobanbieter", city: location.isEmpty ? nil : location) { size in
                         ProfilePortraitButton(url: creator.photoURL, name: creator.name) {
-                            JobProviderAvatar(creator: creator, size: 92)
+                            JobProviderAvatar(creator: creator, size: size)
                         }
                     }
                     if let contact = creator.full_name?.trimmingCharacters(in: .whitespacesAndNewlines),

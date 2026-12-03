@@ -72,66 +72,119 @@ struct ChatCallHistoryRow: View {
     @State private var busy = false
     @State private var error: String?
 
-    private var title: String {
-        if item.invitation { return item.kind == "video" ? "Geplanter Videoanruf" : "Geplantes Telefonat" }
-        return item.kind == "video" ? "Videoanruf" : "Audioanruf"
+    private var callTitle: String {
+        if item.kind == "video" { return missedIncoming ? "Verpasster Videoanruf" : "Videoanruf" }
+        return missedIncoming ? "Verpasster Sprachanruf" : "Sprachanruf"
     }
-    private var symbol: String {
-        if item.invitation { return "calendar.badge.clock" }
-        if item.state == "missed", !item.outgoing { return "phone.down" }
-        if item.kind == "video" { return "video" }
-        return item.outgoing ? "phone.arrow.up.right" : "phone.arrow.down.left"
-    }
-    private var detail: String {
-        if item.invitation, let at = item.appointment {
-            let state = switch item.state {
-            case "pending": at > .now ? "Vorgeschlagen" : "Abgelaufen"
-            case "accepted": "Zugesagt"
-            case "cancelled": "Abgesagt"
-            default: "Abgelehnt"
-            }
-            return at.formatted(date: .abbreviated, time: .shortened) + " · " + state
+
+    private var missedIncoming: Bool { item.state == "missed" && !item.outgoing }
+
+    private var callDetail: String {
+        let direction: String
+        switch item.state {
+        case "missed" where item.outgoing: direction = "Nicht erreicht"
+        case "declined": direction = "Abgelehnt"
+        default: direction = item.outgoing ? "Ausgehend" : "Eingehend"
         }
-        var values = [item.outgoing ? "Ausgehend" : "Eingehend"]
-        if let date = item.date { values.append(date.formatted(date: .omitted,time: .shortened)) }
-        if item.state == "missed" { values.append(item.outgoing ? "Nicht erreicht" : "Verpasst") }
-        else if item.state == "declined" { values.append("Abgelehnt") }
-        if let seconds = item.duration_seconds { values.append(String(format: "%d:%02d Min.", seconds/60, seconds%60)) }
+        var values = [direction]
+        if let date = item.date { values.append(date.formatted(date: .omitted, time: .shortened)) }
+        if let seconds = item.duration_seconds {
+            values.append(seconds < 60 ? "\(seconds) Sek." : String(format: "%d:%02d Min.", seconds / 60, seconds % 60))
+        }
         return values.joined(separator: " · ")
     }
+
+    private var bubbleShape: UnevenRoundedRectangle {
+        UnevenRoundedRectangle(topLeadingRadius: 16, bottomLeadingRadius: item.outgoing ? 16 : 5,
+                               bottomTrailingRadius: item.outgoing ? 5 : 16, topTrailingRadius: 16)
+    }
+
     var body: some View {
-        HStack(alignment: .top, spacing: 10) {
-            Image(systemName: symbol).font(.body.weight(.medium)).frame(width: 23, height: 23)
-                .foregroundStyle(item.state == "missed" && !item.outgoing ? Color.red : JobBridgeTheme.accent).accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 3) {
-                Text(verbatim: title).font(.subheadline.weight(.semibold))
-                Text(verbatim: detail).font(.footnote).foregroundStyle(.secondary)
-                if writable {
-                    ViewThatFits(in: .horizontal) { HStack(spacing: 14) { actions }; VStack(alignment:.leading) { actions } }
-                        .buttonStyle(.borderless).font(.footnote.weight(.semibold)).disabled(busy)
-                }
-                if let error { Text(verbatim: error).font(.caption).foregroundStyle(.red) }
+        Group {
+            if item.invitation {
+                invitationBody
+            } else if writable {
+                Button { dial(item.kind) } label: { callBody }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(Text(verbatim: callTitle + ", " + callDetail))
+                    .accessibilityHint(item.outgoing ? "Erneut anrufen." : "Zurückrufen.")
+                    .accessibilityIdentifier("chat.history.callback")
+            } else {
+                callBody.accessibilityElement(children: .combine)
             }
+        }
+        .padding(item.outgoing ? .leading : .trailing, 28)
+        .frame(maxWidth: .infinity, alignment: item.outgoing ? .trailing : .leading)
+    }
+
+    private var callBody: some View {
+        HStack(spacing: 10) {
+            Image(systemName: item.outgoing ? "arrow.up.right" : "arrow.down.left")
+                .font(.footnote.weight(.semibold))
+                .foregroundStyle(missedIncoming ? Color.red : Color.secondary)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(verbatim: callTitle).font(.subheadline.weight(.semibold)).foregroundStyle(.primary)
+                Text(verbatim: callDetail).font(.caption).foregroundStyle(.secondary)
+            }
+            .fixedSize(horizontal: false, vertical: true)
+            if writable {
+                Image(systemName: item.kind == "video" ? "video.fill" : "phone.fill")
+                    .font(.footnote.weight(.medium))
+                    .foregroundStyle(JobBridgeTheme.accent)
+                    .padding(.leading, 3)
+                    .accessibilityHidden(true)
+            }
+        }
+        .multilineTextAlignment(.leading)
+        .padding(.horizontal, 12).padding(.vertical, 7)
+        .frame(minHeight: 44)
+        .background(item.outgoing ? JobBridgeTheme.accent.opacity(0.08) : JobBridgeTheme.fieldSurface, in: bubbleShape)
+        .contentShape(bubbleShape)
+    }
+
+    private var invitationBody: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            Label(item.kind == "video" ? "Geplanter Videoanruf" : "Geplantes Telefonat",
+                  systemImage: "calendar.badge.clock").font(.subheadline.weight(.semibold))
+            if let at = item.appointment {
+                let state = switch item.state {
+                case "pending": at > .now ? "Vorgeschlagen" : "Abgelaufen"
+                case "accepted": "Zugesagt"
+                case "cancelled": "Abgesagt"
+                default: "Abgelehnt"
+                }
+                Text(verbatim: at.formatted(date: .abbreviated, time: .shortened) + " · " + state)
+                    .font(.footnote).foregroundStyle(.secondary)
+                if writable {
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: 14) { invitationActions(at: at) }
+                        VStack(alignment: .leading) { invitationActions(at: at) }
+                    }
+                    .buttonStyle(.borderless).font(.footnote.weight(.semibold)).disabled(busy)
+                }
+            }
+            if let error { Text(verbatim: error).font(.caption).foregroundStyle(.red) }
         }
         .padding(.horizontal, 14).padding(.vertical, 9)
-        .background(.regularMaterial, in: .rect(cornerRadius: 16)).padding(.vertical, 3)
+        .background(JobBridgeTheme.fieldSurface, in: bubbleShape)
         .accessibilityElement(children: .contain)
     }
-    @ViewBuilder private var actions: some View {
-        if item.invitation, let at = item.appointment {
-            if at > .now, !item.outgoing && item.state == "pending" {
-                Button("Zusagen") { respond("accept") }.frame(minHeight: 40)
-            }
-            if at > .now, ["pending","accepted"].contains(item.state) {
-                Button(item.outgoing || item.state == "accepted" ? "Absagen" : "Ablehnen") { respond(item.outgoing ? "cancel" : "decline") }.frame(minHeight: 40)
-            }
-            if item.state == "accepted" {
-                Button("Anrufen") { dial(item.kind) }.frame(minHeight: 40)
-            }
-        } else {
-            Button(item.outgoing ? "Erneut anrufen" : "Zurückrufen") { dial(item.kind) }.frame(minHeight: 40)
+
+    @ViewBuilder private func invitationActions(at: Date) -> some View {
+        if at > .now, !item.outgoing && item.state == "pending" {
+            Button("Zusagen") { respond("accept") }.frame(minHeight: 44)
+        }
+        if at > .now, ["pending", "accepted"].contains(item.state) {
+            Button(item.outgoing || item.state == "accepted" ? "Absagen" : "Ablehnen") {
+                respond(item.outgoing ? "cancel" : "decline")
+            }.frame(minHeight: 44)
+        }
+        if item.state == "accepted" {
+            Button("Anrufen") { dial(item.kind) }.frame(minHeight: 44)
         }
     }
+
     private func respond(_ action: String) {
         guard !busy else { return }
         busy = true; error = nil

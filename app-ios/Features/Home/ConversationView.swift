@@ -10,6 +10,7 @@ struct ConversationView: View {
     private let savedDraft: ChatDraft
 
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.dynamicTypeSize) private var typeSize
     @State private var messages: [MemberMessage] = []
     @State private var initial = true
     @State private var loadFailed = false
@@ -59,7 +60,12 @@ struct ConversationView: View {
         _deletionCutoff = State(initialValue: ChatLocalState(data: local).deleted[conversation.id])
     }
 
-    private var partner: String { conversation.partner ?? "Kontakt zum Job" }
+    private var partner: String {
+        if let name = conversation.partner?.trimmingCharacters(in: .whitespacesAndNewlines), !name.isEmpty {
+            return name
+        }
+        return conversation.isDirect ? "Kontakt" : "Kontakt zum Job"
+    }
     private var timeline: [ChatTimelineRow] {
         var byID = Dictionary(uniqueKeysWithValues: messages.map { ($0.id, ChatTimelineRow.message($0)) })
         let deleted = Set(messages.filter { $0.deletedAt != nil }.map(\.id))
@@ -159,34 +165,50 @@ struct ConversationView: View {
         #if os(iOS) || os(visionOS)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar(.visible, for: .navigationBar)
+        .toolbar(removing: .title)
         #endif
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { viewportWidth = $0 }
         .toolbar {
             ToolbarItem(placement: contactPlacement) {
-                HStack(spacing: 6) {
+                HStack(spacing: 2) {
                     Button { showContact = true } label: {
-                        HStack(spacing: 7) {
-                            ChatAvatar(conversation: conversation, size: 31)
-                            Text(verbatim: partner).font(.subheadline.weight(.semibold))
-                                .lineLimit(1).truncationMode(.tail)
-                                .frame(maxWidth: min(175, max(42, viewportWidth - (showsJob ? 290 : 244))), alignment: .leading)
+                        HStack(spacing: 8) {
+                            if !typeSize.isAccessibilitySize {
+                                ChatAvatar(conversation: conversation, size: 32)
+                            }
+                            Text(verbatim: partner)
+                                .font(.headline)
+                                .foregroundStyle(.primary)
+                                .lineLimit(1)
+                                .truncationMode(.tail)
+                                .frame(maxWidth: nameWidth, alignment: .leading)
+                                .accessibilityIdentifier("chat.partnerName")
                         }
-                        .padding(.leading, 5).padding(.trailing, 11)
-                        .frame(minHeight: 44).contentShape(.capsule)
+                        .frame(minHeight: 44)
+                        .contentShape(.rect)
                     }
-                    .buttonStyle(.plain).glassEffect(.regular.interactive(), in: .capsule)
-                    .accessibilityLabel(partner).accessibilityHint("Öffnet das Profil.").accessibilityIdentifier("chat.profile")
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(partner)
+                    .accessibilityHint("Öffnet das Profil.")
+                    .accessibilityIdentifier("chat.profile")
+                    if showsJob {
+                        Button { showDetails = true } label: {
+                            Image(systemName: "briefcase")
+                                .font(.subheadline.weight(.medium))
+                                .foregroundStyle(JobBridgeTheme.accent)
+                                .frame(width: 28, height: 28)
+                                .background(JobBridgeTheme.accent.opacity(0.08), in: .circle)
+                                .frame(width: 44, height: 44)
+                                .contentShape(.rect)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Jobdetails ansehen")
+                        .accessibilityIdentifier("chat.jobDetails")
+                    }
                 }
-            }.sharedBackgroundVisibility(.hidden)
-            if showsJob {
-                ToolbarItem(placement: .principal) {
-                    Button { showDetails = true } label: {
-                        Image(systemName: "briefcase").font(.body.weight(.medium)).frame(width:44,height:44)
-                    }
-                    .buttonStyle(.glass).buttonBorderShape(.circle)
-                    .accessibilityLabel("Jobdetails ansehen").accessibilityIdentifier("chat.jobDetails")
-                }.sharedBackgroundVisibility(.hidden)
+                .fixedSize(horizontal: true, vertical: false)
             }
+            .sharedBackgroundVisibility(.hidden)
             #if os(iOS)
             if writable {
                 ToolbarItem(placement: .topBarTrailing) {
@@ -269,6 +291,14 @@ struct ConversationView: View {
         if Calendar.current.isDateInToday(date) { return "Heute" }
         if Calendar.current.isDateInYesterday(date) { return "Gestern" }
         return date.formatted(date: .abbreviated, time: .omitted)
+    }
+
+    private var nameWidth: CGFloat {
+        // Leave the native back button and the call action their own hit targets.
+        let chrome: CGFloat = 88
+        let photo: CGFloat = typeSize.isAccessibilitySize ? 0 : 40
+        let actions: CGFloat = (showsJob ? 46 : 0) + (writable ? 54 : 0)
+        return min(300, max(52, viewportWidth - chrome - photo - actions))
     }
 
     private var contactPlacement: ToolbarItemPlacement {

@@ -177,7 +177,8 @@ struct HomeView: View {
             .accessibilityIdentifier("tab.settings")
 
             Tab(value: MemberTab.profile, role: profileRole) {
-                MemberProfileView(photo: currentAvatar?.photo).jobBridgeNavigationTitle("Mein Profil")
+                MemberProfileView(photo: currentAvatar?.photo)
+                    .jobBridgeFeedHeader("Mein Profil") { EmptyView() }
             } label: { tabLabel("Profil", for: .profile, symbol: "person", photo: currentAvatar?.tabIcon) }
             .accessibilityLabel("Mein Profil")
             .accessibilityIdentifier("tab.profile")

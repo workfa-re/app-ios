@@ -31,7 +31,7 @@ struct ChatRecipientRow: View {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
                     Text(verbatim: conversation.partner ?? "Kontakt")
                         .font(showsPreview ? .headline : .body.weight(.medium)).foregroundStyle(.primary).lineLimit(1)
-                    if showsPreview && !conversation.isDirect {
+                    if showsPreview && !conversation.isDirect && conversation.canWrite {
                         Image(systemName: "briefcase").font(.caption.weight(.medium))
                             .foregroundStyle(JobBridgeTheme.accent)
                             .accessibilityLabel("Jobchat, " + conversation.title)
