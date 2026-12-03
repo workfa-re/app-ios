@@ -4,7 +4,11 @@ import Supabase
 struct MemberProfileView: View {
     let photo: CGImage?
     @EnvironmentObject private var session: JobBridgeSessionStore
-    @State private var editing = false
+    private struct EditorInput: Identifiable {
+        let id: UUID
+        let profile: MemberProfile
+    }
+    @State private var editing: EditorInput?
     @State private var signOutError = false
 
     var body: some View {
@@ -14,34 +18,27 @@ struct MemberProfileView: View {
                 VStack(alignment: .leading, spacing: 16) {
                     MemberIdentityHeading(identity: identity, photo: photo)
                     ViewThatFits(in: .horizontal) {
-                        HStack(spacing: 10) { actions(for: identity) }
-                        VStack(alignment: .leading, spacing: 8) { actions(for: identity) }
+                        HStack(spacing: 10) { actions(for: identity, profile: profile) }
+                        VStack(alignment: .leading, spacing: 8) { actions(for: identity, profile: profile) }
                     }
                 }
-                MemberPublicSections(identity: identity, addBio: { editing = true })
-                VStack(alignment: .leading, spacing: 16) {
-                    Label("Nur für dich", systemImage: "lock")
-                        .font(.headline).accessibilityAddTraits(.isHeader)
-                    let street = [profile.street, profile.houseNumber].compactMap { $0?.nonEmpty }.joined(separator: " ")
-                    let city = [profile.zip, profile.city].compactMap { $0?.nonEmpty }.joined(separator: " ")
-                    if !street.isEmpty || !city.isEmpty {
-                        privateField("Anschrift", value: [street, city].filter { !$0.isEmpty }.joined(separator: "\n"))
-                    }
-                    if let available = profile.availability?.nonEmpty { privateField("Verfügbarkeit", value: available) }
-                    if let email = session.email { privateField("E-Mail", value: email) }
-                    NavigationLink {
-                        MemberFamilyView()
-                    } label: {
-                        HStack {
-                            Label("Familie", systemImage: "person.2")
-                            Spacer()
-                            Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.secondary)
+                MemberPublicSections(identity: identity)
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("Nur für dich").font(.headline).accessibilityAddTraits(.isHeader)
+                    VStack(spacing: 0) {
+                        NavigationLink { MemberPrivateDetails() } label: {
+                            accountRow("Persönliche Angaben", image: "person.text.rectangle")
                         }
-                        .frame(minHeight: 44).contentShape(.rect)
-                    }.buttonStyle(.plain)
+                        .accessibilityIdentifier("profile.private")
+                        Divider().padding(.leading, 50)
+                        NavigationLink { MemberFamilyView() } label: {
+                            accountRow("Familie", image: "person.2")
+                        }
+                        .accessibilityIdentifier("profile.family")
+                    }
+                    .buttonStyle(.plain)
+                    .background(JobBridgeTheme.fieldSurface, in: .rect(cornerRadius: 16))
                 }
-                .padding(16).frame(maxWidth: .infinity, alignment: .leading)
-                .background(JobBridgeTheme.fieldSurface, in: .rect(cornerRadius: 16))
             } else if session.profileUnavailable {
                 Button("Profil erneut laden") { Task { await session.loadProfile() } }
             } else { ProgressView().accessibilityLabel("Profil wird geladen") }
@@ -50,15 +47,15 @@ struct MemberProfileView: View {
             } label: { Text(session.isSigningOut ? "Abmeldung läuft" : "Ausloggen").frame(minHeight: 44) }
                 .disabled(session.isSigningOut).accessibilityIdentifier("account.logout")
         }
-        .sheet(isPresented: $editing) {
-            if let profile = session.profile, let owner = session.userID { MemberProfileEditor(profile: profile, owner: owner) }
+        .sheet(item: $editing) { input in
+            MemberProfileEditor(profile: input.profile, owner: input.id)
         }
         .alert("Abmeldung fehlgeschlagen", isPresented: $signOutError) { Button("OK") {} }
         message: { Text("Versuche es gleich noch einmal.") }
     }
 
-    @ViewBuilder private func actions(for identity: PublicMemberIdentity) -> some View {
-        Button { editing = true } label: {
+    @ViewBuilder private func actions(for identity: PublicMemberIdentity, profile: MemberProfile) -> some View {
+        Button { editing = EditorInput(id: identity.id, profile: profile) } label: {
             Label("Bearbeiten", systemImage: "pencil").foregroundStyle(.white)
         }
         .buttonStyle(.borderedProminent).tint(JobBridgeTheme.buttonBlue)
@@ -70,13 +67,38 @@ struct MemberProfileView: View {
             .accessibilityLabel("Öffentliche Profilvorschau").accessibilityIdentifier("profile.preview")
     }
 
-    private func privateField(_ title: LocalizedStringKey, value: String) -> some View {
-        VStack(alignment: .leading, spacing: 3) {
-            Text(title).font(.subheadline).foregroundStyle(.secondary)
-            Text(verbatim: value).textSelection(.enabled)
-        }
+    private func accountRow(_ title: LocalizedStringKey, image: String) -> some View {
+        HStack(spacing: 12) {
+            Image(systemName: image).frame(width: 22).foregroundStyle(JobBridgeTheme.accent)
+            Text(title)
+            Spacer(minLength: 4)
+            Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.secondary)
+        }.padding(.horizontal, 16).padding(.vertical, 12).frame(minHeight: 50).contentShape(.rect)
     }
+}
 
+private struct MemberPrivateDetails: View {
+    @EnvironmentObject private var session: JobBridgeSessionStore
+
+    var body: some View {
+        List {
+            if let profile = session.profile {
+                let street = [profile.street, profile.houseNumber].compactMap { $0?.nonEmpty }.joined(separator: " ")
+                let city = [profile.zip, profile.city].compactMap { $0?.nonEmpty }.joined(separator: " ")
+                if let address = [street, city].filter({ !$0.isEmpty }).joined(separator: "\n").nonEmpty {
+                    Section("Anschrift") { Text(verbatim: address).textSelection(.enabled) }
+                }
+                if let email = session.email { Section("E-Mail") { Text(verbatim: email).textSelection(.enabled) } }
+                if let availability = profile.availability?.nonEmpty {
+                    Section("Verfügbarkeit") { Text(verbatim: availability).textSelection(.enabled) }
+                }
+            }
+        }
+        .navigationTitle("Persönliche Angaben")
+        #if os(iOS) || os(visionOS)
+        .navigationBarTitleDisplayMode(.inline).toolbar(.visible, for: .navigationBar)
+        #endif
+    }
 }
 
 private extension String {
@@ -206,13 +228,10 @@ private struct MemberPublicPreview: View {
 
 private struct MemberPublicSections: View {
     let identity: PublicMemberIdentity
-    var addBio: (() -> Void)?
 
     var body: some View {
         if let bio = identity.bio {
             section(identity.aboutTitle) { Text(verbatim: bio).textSelection(.enabled) }
-        } else if let addBio {
-            section(identity.aboutTitle) { Button("Beschreibung hinzufügen", action: addBio) }
         }
         if identity.isProvider { JobProviderOffersSection(providerID: identity.id) }
         if let skills = identity.skills { section("Fähigkeiten") { tags(skills) } }
@@ -243,6 +262,8 @@ private struct MemberProfileEditor: View {
     @State private var interests: String
     @State private var availability: String
     @State private var saving = false
+    @State private var editingPhoto = false
+    @State private var confirmDiscard = false
     @State private var error: String?
 
     init(profile: MemberProfile, owner: UUID) {
@@ -255,7 +276,7 @@ private struct MemberProfileEditor: View {
         var changed: [String: AnyJSON] = [:]
         func field(_ key: String, _ new: String, _ old: String?) {
             let value = new.trimmingCharacters(in: .whitespacesAndNewlines)
-            if value != (old ?? "") { changed[key] = value.isEmpty ? .null : .string(value) }
+            if value != (old?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "") { changed[key] = value.isEmpty ? .null : .string(value) }
         }
         field("bio", bio, profile.bio)
         field("availability_note", availability, profile.availability)
@@ -270,39 +291,89 @@ private struct MemberProfileEditor: View {
         NavigationStack {
             Form {
                 Section {
-                    MemberPortraitPicker(owner: owner, previousURL: session.profile?.avatar)
-                } header: { Text("Profilbild") } footer: { Text("Fotoänderungen werden sofort gespeichert.") }
-                Section(profile.providerKind == "company" && profile.isProvider ? "Über das Unternehmen" : "Über mich") { TextField("", text: $bio, axis: .vertical).lineLimit(3...8).accessibilityLabel("Über mich") }
-                if profile.accountType == "job_seeker" {
-                    Section("Fähigkeiten") { TextField("", text: $skills, axis: .vertical).accessibilityLabel("Fähigkeiten") }
-                    Section { TextField("", text: $interests, axis: .vertical).accessibilityLabel("Interessen") }
-                        header: { Text("Interessen") } footer: { Text("Mehrere Angaben mit Komma trennen.") }
-                }
-                Section("Verfügbarkeit") { TextField("", text: $availability, axis: .vertical).accessibilityLabel("Verfügbarkeit") }
-                if let error { Text(verbatim: error).foregroundStyle(.red) }
+                    Button { editingPhoto = true } label: {
+                        HStack(spacing: 12) {
+                            MemberEditorPortrait(url: session.avatarURL, name: profile.fullName ?? "")
+                            Text("Profilbild ändern").font(.body.weight(.medium))
+                            Spacer(minLength: 4)
+                            Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.secondary)
+                        }
+                        .contentShape(.rect)
+                    }
+                    .buttonStyle(.plain).accessibilityIdentifier("profile.photo.edit")
+                    let company = profile.isProvider && profile.providerKind == "company"
+                    field(company ? "Über das Unternehmen" : "Über mich",
+                          hint: company ? "Was macht dein Unternehmen?" : "Stell dich kurz vor",
+                          value: $bio, id: "profile.bio", lines: 2...6)
+                    if profile.accountType == "job_seeker" {
+                        field("Fähigkeiten", hint: "z. B. Mathe, Englisch", value: $skills, id: "profile.skills")
+                        field("Interessen", hint: "z. B. Sport, Gartenarbeit", value: $interests, id: "profile.interests")
+                    }
+                } header: { Text("Öffentliches Profil") }
+                Section {
+                    field("Verfügbarkeit", hint: "Wann hast du Zeit?", value: $availability, id: "profile.availability", lines: 2...5)
+                } header: { Text("Nur für dich") }
             }
             .disabled(saving)
+            .scrollDismissesKeyboard(.interactively)
             .navigationTitle("Profil bearbeiten")
+            #if os(iOS) || os(visionOS)
+            .navigationBarTitleDisplayMode(.inline)
+            #endif
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Abbrechen") { dismiss() }.disabled(saving) }
-                ToolbarItem(placement: .confirmationAction) { Button("Speichern") { Task { await save() } }.disabled(saving || changes.isEmpty) }
+                ToolbarItem(placement: .cancellationAction) {
+                    Button {
+                        if changes.isEmpty { dismiss() } else { confirmDiscard = true }
+                    } label: { Image(systemName: "xmark") }
+                    .accessibilityLabel("Abbrechen").disabled(saving).accessibilityIdentifier("profile.cancel")
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Speichern") { Task { await save() } }
+                        .disabled(saving || changes.isEmpty).accessibilityIdentifier("profile.save")
+                }
             }
+            .sheet(isPresented: $editingPhoto) {
+                MemberPortraitPicker(owner: owner, previousURL: session.profile?.avatar, name: session.displayName ?? "Profilbild")
+            }
+            .confirmationDialog("Änderungen verwerfen?", isPresented: $confirmDiscard, titleVisibility: .visible) {
+                Button("Änderungen verwerfen", role: .destructive) { dismiss() }
+                Button("Weiter bearbeiten", role: .cancel) {}
+            }
+            .alert("Profil konnte nicht gespeichert werden", isPresented: Binding(
+                get: { error != nil }, set: { if !$0 { error = nil } }
+            )) {
+                Button("OK") {}
+            } message: { Text(error ?? "") }
         }
-        .interactiveDismissDisabled(saving)
+        .interactiveDismissDisabled(saving || !changes.isEmpty)
+    }
+
+    private func field(_ title: LocalizedStringKey, hint: LocalizedStringKey, value: Binding<String>,
+                       id: String, lines: ClosedRange<Int> = 1...4) -> some View {
+        VStack(alignment: .leading, spacing: 5) {
+            Text(title).font(.subheadline.weight(.semibold)).accessibilityHidden(true)
+            TextField(title, text: value, prompt: Text(hint), axis: .vertical)
+                .lineLimit(lines).accessibilityIdentifier(id)
+        }.padding(.vertical, 4)
     }
 
     private func save() async {
         let client = JobBridgeSupabaseClient.shared
-        guard !saving, client.auth.currentSession?.user.id == owner, session.userID == owner else { return }
+        let update = changes
+        guard !saving, !update.isEmpty else { return }
+        guard client.auth.currentSession?.user.id == owner, session.userID == owner else {
+            error = "Bitte melde dich erneut an."
+            return
+        }
         saving = true
         defer { saving = false }
         do {
-            let row: Updated = try await client.from("profiles").update(changes).eq("id", value: owner)
+            let row: Updated = try await client.from("profiles").update(update).eq("id", value: owner)
                 .select("id").single().execute().value
             guard row.id == owner, session.userID == owner else { return }
             await session.loadProfile()
             dismiss()
-        } catch { self.error = "Dein Profil konnte nicht gespeichert werden. Versuche es erneut." }
+        } catch { self.error = "Deine Eingaben sind noch da. Versuche es erneut." }
     }
 }
 

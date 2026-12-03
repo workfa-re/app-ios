@@ -16,19 +16,50 @@ nonisolated struct ChatCallEvent: Decodable, Identifiable, Equatable {
     var date: Date? { Self.parse(created_at) }
     var appointment: Date? { starts_at.flatMap(Self.parse) }
     var invitation: Bool { event_type == "invitation" }
+    var missedIncoming: Bool { event_type == "call" && state == "missed" && !outgoing }
 }
 
 enum ChatTimelineRow: Identifiable {
     case message(MemberMessage)
-    case call(ChatCallEvent)
+    case call(ChatCallEvent, previousMisses: [Date] = [])
+
     var id: UUID {
-        switch self { case .message(let value): value.id; case .call(let value): value.id }
+        switch self {
+        case .message(let value): value.id
+        case .call(let value, _): value.id
+        }
     }
+
     var date: Date? {
-        switch self { case .message(let value): value.date; case .call(let value): value.date }
+        switch self {
+        case .message(let value): value.date
+        case .call(let value, _): value.date
+        }
     }
+
     func own(_ user: UUID) -> Bool {
-        switch self { case .message(let value): value.senderID == user; case .call(let value): value.outgoing }
+        switch self {
+        case .message(let value): value.senderID == user
+        case .call(let value, _): value.outgoing
+        }
+    }
+
+    static func groupingMissedCalls(in chronologicalRows: [Self], after knownHistoryStart: Date,
+                                    calendar: Calendar = .current) -> [Self] {
+        var rows: [Self] = []
+        for row in chronologicalRows {
+            if case let .call(event, _) = row, event.missedIncoming,
+               case let .call(previous, times) = rows.last,
+               previous.missedIncoming,
+               previous.kind == event.kind, let now = event.date, let before = previous.date,
+               before > knownHistoryStart, calendar.isDate(now, inSameDayAs: before),
+               now.timeIntervalSince(times.first ?? before) <= 600 {
+                rows[rows.count - 1] = .call(event, previousMisses: times + [before])
+            } else {
+                rows.append(row)
+            }
+        }
+        return rows
     }
 }
 
@@ -65,6 +96,7 @@ enum ChatTimelineRow: Identifiable {
 
 struct ChatCallHistoryRow: View {
     let item: ChatCallEvent
+    let previousMisses: [Date]
     let thread: UUID
     let writable: Bool
     let refresh: () async -> Void
@@ -73,25 +105,43 @@ struct ChatCallHistoryRow: View {
     @State private var error: String?
 
     private var callTitle: String {
-        if item.kind == "video" { return missedIncoming ? "Verpasster Videoanruf" : "Videoanruf" }
-        return missedIncoming ? "Verpasster Sprachanruf" : "Sprachanruf"
+        let video = item.kind == "video"
+        switch item.state {
+        case "missed" where !item.outgoing:
+            if previousMisses.isEmpty { return video ? "Videoanruf verpasst" : "Anruf verpasst" }
+            let count = previousMisses.count + 1
+            return video ? "\(count) verpasste Videoanrufe" : "\(count) verpasste Anrufe"
+        case "missed":
+            return "Nicht erreicht"
+        case "declined":
+            return "Anruf abgelehnt"
+        default:
+            return video ? "Videoanruf" : "Sprachanruf"
+        }
     }
 
-    private var missedIncoming: Bool { item.state == "missed" && !item.outgoing }
+    private var symbol: String {
+        if item.kind == "video" { return "video" }
+        if item.state == "missed" && !item.outgoing { return "phone.down" }
+        return item.outgoing ? "phone.arrow.up.right" : "phone.arrow.down.left"
+    }
 
-    private var callDetail: String {
-        let direction: String
-        switch item.state {
-        case "missed" where item.outgoing: direction = "Nicht erreicht"
-        case "declined": direction = "Abgelehnt"
-        default: direction = item.outgoing ? "Ausgehend" : "Eingehend"
-        }
-        var values = [direction]
-        if let date = item.date { values.append(date.formatted(date: .omitted, time: .shortened)) }
-        if let seconds = item.duration_seconds {
-            values.append(seconds < 60 ? "\(seconds) Sek." : String(format: "%d:%02d Min.", seconds / 60, seconds % 60))
-        }
-        return values.joined(separator: " · ")
+    private var duration: String? {
+        guard let seconds = item.duration_seconds, item.state == "completed" else { return nil }
+        return seconds < 60 ? "\(seconds) Sek." : String(format: "%d:%02d Min.", seconds / 60, seconds % 60)
+    }
+
+    private var timestamp: String {
+        guard let date = item.date else { return "" }
+        let last = date.formatted(date: .omitted, time: .shortened)
+        guard let first = previousMisses.first?.formatted(date: .omitted, time: .shortened), first != last else { return last }
+        return first + "–" + last
+    }
+
+    private var spokenCall: String {
+        let direction = item.outgoing ? "Ausgehend" : "Eingehend"
+        let times = (previousMisses + [item.date].compactMap { $0 }).map { $0.formatted(date: .omitted, time: .shortened) }
+        return ([callTitle, direction] + [duration].compactMap { $0 } + times).joined(separator: ", ")
     }
 
     private var bubbleShape: UnevenRoundedRectangle {
@@ -100,47 +150,49 @@ struct ChatCallHistoryRow: View {
     }
 
     var body: some View {
-        Group {
-            if item.invitation {
-                invitationBody
-            } else if writable {
-                Button { dial(item.kind) } label: { callBody }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel(Text(verbatim: callTitle + ", " + callDetail))
-                    .accessibilityHint(item.outgoing ? "Erneut anrufen." : "Zurückrufen.")
-                    .accessibilityIdentifier("chat.history.callback")
-            } else {
-                callBody.accessibilityElement(children: .combine)
-            }
+        if item.invitation {
+            invitationBody
+                .padding(item.outgoing ? .leading : .trailing, 28)
+                .frame(maxWidth: .infinity, alignment: item.outgoing ? .trailing : .leading)
+        } else if writable {
+            Button { dial(item.kind) } label: { callBody }
+                .buttonStyle(.plain)
+                .accessibilityLabel(Text(verbatim: spokenCall))
+                .accessibilityHint(item.kind == "video" ? "Videoanruf starten." : "Sprachanruf starten.")
+                .accessibilityIdentifier("chat.history.callback")
+        } else {
+            callBody.accessibilityElement(children: .ignore).accessibilityLabel(Text(verbatim: spokenCall))
         }
-        .padding(item.outgoing ? .leading : .trailing, 28)
-        .frame(maxWidth: .infinity, alignment: item.outgoing ? .trailing : .leading)
     }
 
     private var callBody: some View {
-        HStack(spacing: 10) {
-            Image(systemName: item.outgoing ? "arrow.up.right" : "arrow.down.left")
-                .font(.footnote.weight(.semibold))
-                .foregroundStyle(missedIncoming ? Color.red : Color.secondary)
-                .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(verbatim: callTitle).font(.subheadline.weight(.semibold)).foregroundStyle(.primary)
-                Text(verbatim: callDetail).font(.caption).foregroundStyle(.secondary)
+        HStack(spacing: 9) {
+            Image(systemName: symbol)
+                .font(.footnote.weight(.medium))
+                .frame(width: 19)
+                .foregroundStyle(item.missedIncoming ? Color.red : Color.secondary)
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 6) { callSummary }.fixedSize()
+                VStack(alignment: .leading, spacing: 2) { callSummary }
             }
-            .fixedSize(horizontal: false, vertical: true)
-            if writable {
-                Image(systemName: item.kind == "video" ? "video.fill" : "phone.fill")
-                    .font(.footnote.weight(.medium))
-                    .foregroundStyle(JobBridgeTheme.accent)
-                    .padding(.leading, 3)
-                    .accessibilityHidden(true)
-            }
+            Spacer(minLength: 4)
+            Text(verbatim: timestamp)
+                .font(.caption).monospacedDigit().foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
         }
         .multilineTextAlignment(.leading)
-        .padding(.horizontal, 12).padding(.vertical, 7)
+        .padding(.horizontal, 6)
         .frame(minHeight: 44)
-        .background(item.outgoing ? JobBridgeTheme.accent.opacity(0.08) : JobBridgeTheme.fieldSurface, in: bubbleShape)
-        .contentShape(bubbleShape)
+        .contentShape(.rect)
+    }
+
+    @ViewBuilder private var callSummary: some View {
+        Text(verbatim: callTitle).font(.footnote.weight(.semibold))
+            .foregroundStyle(.primary)
+        if let duration {
+            Text(verbatim: duration)
+                .font(.caption).monospacedDigit().foregroundStyle(.secondary)
+        }
     }
 
     private var invitationBody: some View {

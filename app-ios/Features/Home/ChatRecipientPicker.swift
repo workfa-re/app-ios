@@ -23,18 +23,22 @@ struct ChatAvatar: View {
 struct ChatRecipientRow: View {
     let conversation: MemberConversation
     let showsPreview: Bool
+    @ScaledMetric(relativeTo: .caption) private var jobSymbolSize: CGFloat = 14
 
     var body: some View {
         HStack(spacing: 12) {
             ChatAvatar(conversation: conversation, size: showsPreview ? 50 : 34)
             VStack(alignment: .leading, spacing: 3) {
-                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                HStack(alignment: .center, spacing: 8) {
                     Text(verbatim: conversation.partner ?? "Kontakt")
                         .font(showsPreview ? .headline : .body.weight(.medium)).foregroundStyle(.primary).lineLimit(1)
                     if showsPreview && !conversation.isDirect && conversation.canWrite {
-                        Image(systemName: "briefcase").font(.caption.weight(.medium))
+                        Image(systemName: "briefcase")
+                            .resizable().scaledToFit().fontWeight(.medium)
+                            .frame(width: jobSymbolSize, height: jobSymbolSize)
                             .foregroundStyle(JobBridgeTheme.accent)
                             .accessibilityLabel("Jobchat, " + conversation.title)
+                            .accessibilityIdentifier("inbox.jobIcon")
                     }
                     Spacer(minLength: 4)
                     if showsPreview, let date = conversation.lastMessageAt ?? conversation.lastActivity {

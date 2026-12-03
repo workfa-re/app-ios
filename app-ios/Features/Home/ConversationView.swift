@@ -38,6 +38,7 @@ struct ConversationView: View {
     @StateObject private var callHistory = ChatCallHistory()
     @State private var showPhotos = false
     @State private var showActions = false
+    @AccessibilityFocusState private var focusFirstAction: Bool
     @State private var showVideoAction = false
     @State private var planning = false
     @State private var showDetails = false
@@ -70,8 +71,13 @@ struct ConversationView: View {
         var byID = Dictionary(uniqueKeysWithValues: messages.map { ($0.id, ChatTimelineRow.message($0)) })
         let deleted = Set(messages.filter { $0.deletedAt != nil }.map(\.id))
         for event in callHistory.events where !deleted.contains(event.id) { byID[event.id] = .call(event) }
-        return byID.values.filter { row in deletionCutoff.map { (row.date ?? .distantPast) > $0 } ?? true }
+        let chronological = byID.values.filter { row in deletionCutoff.map { (row.date ?? .distantPast) > $0 } ?? true }
             .sorted { ($0.date ?? .distantPast, $0.id.uuidString) < ($1.date ?? .distantPast, $1.id.uuidString) }
+        // Call history and messages are paged separately. An unseen message may
+        // separate two older calls, so only group inside the loaded message range.
+        guard !initial && !loadFailed else { return chronological }
+        let historyStart = canLoadOlder ? (messages.first?.date ?? .distantFuture) : .distantPast
+        return ChatTimelineRow.groupingMissedCalls(in: chronological, after: historyStart)
     }
     private var canSend: Bool { photo != nil || !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
 
@@ -97,8 +103,8 @@ struct ConversationView: View {
                         switch row {
                         case .message(let message):
                             ChatBubble(message: message, direct: conversation.isDirect, own: message.senderID == userID) { deleting = message }.id(row.id)
-                        case .call(let event):
-                            ChatCallHistoryRow(item:event, thread:conversation.id, writable:writable) {
+                        case .call(let event, let previousMisses):
+                            ChatCallHistoryRow(item: event, previousMisses: previousMisses, thread:conversation.id, writable:writable) {
                                 await callHistory.refresh(conversation.id)
                             } dial: { kind in Task { await beginCall(kind) } }.id(row.id)
                         }
@@ -119,6 +125,14 @@ struct ConversationView: View {
                     ContentUnavailableView(writable ? "Noch keine Nachrichten" : "Keine Nachrichten",
                                            systemImage: "bubble.left.and.bubble.right",
                                            description: writable ? Text(conversation.isDirect ? "Schreib die erste Nachricht." : "Schreib die erste Nachricht zum Job.") : nil)
+                }
+            }
+            .accessibilityHidden(showActions)
+            .overlay {
+                if showActions {
+                    Color.clear.contentShape(.rect)
+                        .onTapGesture { setActions(false) }
+                        .accessibilityHidden(true)
                 }
             }
             .defaultScrollAnchor(.bottom, for: .initialOffset)
@@ -161,6 +175,21 @@ struct ConversationView: View {
             .frame(maxWidth: .infinity)
             .background { if !writable { Rectangle().fill(.bar) } }
         }
+        .photosPicker(isPresented: $showPhotos, selection: $photoItem, matching: .images, preferredItemEncoding: .compatible)
+        .sheet(isPresented: $planning) {
+            ChatPlanCallSheet(thread: conversation.id) {
+                await callHistory.refresh(conversation.id)
+                await refresh()
+                changed = true
+            }
+            .presentationDetents([.medium, .large])
+        }
+        .onChange(of: writable) { _, mayWrite in if !mayWrite { setActions(false) } }
+        .onKeyPress(.escape) {
+            guard showActions else { return .ignored }
+            setActions(false)
+            return .handled
+        }
         .navigationTitle("")
         #if os(iOS) || os(visionOS)
         .navigationBarTitleDisplayMode(.inline)
@@ -170,43 +199,13 @@ struct ConversationView: View {
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { viewportWidth = $0 }
         .toolbar {
             ToolbarItem(placement: contactPlacement) {
-                HStack(spacing: 2) {
-                    Button { showContact = true } label: {
-                        HStack(spacing: 8) {
-                            if !typeSize.isAccessibilitySize {
-                                ChatAvatar(conversation: conversation, size: 32)
-                            }
-                            Text(verbatim: partner)
-                                .font(.headline)
-                                .foregroundStyle(.primary)
-                                .lineLimit(1)
-                                .truncationMode(.tail)
-                                .frame(maxWidth: nameWidth, alignment: .leading)
-                                .accessibilityIdentifier("chat.partnerName")
-                        }
-                        .frame(minHeight: 44)
-                        .contentShape(.rect)
+                GlassEffectContainer(spacing: 0) {
+                    HStack(spacing: 8) {
+                        contactButton
+                        if showsJob { jobDetailsButton }
                     }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel(partner)
-                    .accessibilityHint("Öffnet das Profil.")
-                    .accessibilityIdentifier("chat.profile")
-                    if showsJob {
-                        Button { showDetails = true } label: {
-                            Image(systemName: "briefcase")
-                                .font(.subheadline.weight(.medium))
-                                .foregroundStyle(JobBridgeTheme.accent)
-                                .frame(width: 28, height: 28)
-                                .background(JobBridgeTheme.accent.opacity(0.08), in: .circle)
-                                .frame(width: 44, height: 44)
-                                .contentShape(.rect)
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel("Jobdetails ansehen")
-                        .accessibilityIdentifier("chat.jobDetails")
-                    }
+                    .fixedSize(horizontal: true, vertical: false)
                 }
-                .fixedSize(horizontal: true, vertical: false)
             }
             .sharedBackgroundVisibility(.hidden)
             #if os(iOS)
@@ -281,6 +280,7 @@ struct ConversationView: View {
         .onDisappear { JobBridgeNotifications.shared.chatVisible(conversation, visible: false) }
         #endif
         .onDisappear {
+            showActions = false
             typing.stop()
             savedDraft.save(draft)
             if changed { onChange() }
@@ -293,12 +293,56 @@ struct ConversationView: View {
         return date.formatted(date: .abbreviated, time: .omitted)
     }
 
+    private var contactButton: some View {
+        Button { showContact = true } label: {
+            HStack(spacing: 6) {
+                if !typeSize.isAccessibilitySize {
+                    ChatAvatar(conversation: conversation, size: 30)
+                }
+                Text(verbatim: partner)
+                    .font(.headline)
+                    .foregroundStyle(.primary)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                    .frame(maxWidth: nameWidth, alignment: .leading)
+                    .accessibilityIdentifier("chat.partnerName")
+            }
+            .padding(.leading, typeSize.isAccessibilitySize ? 12 : 7)
+            .padding(.trailing, 12)
+            .frame(minHeight: 44)
+            .contentShape(.capsule)
+        }
+        .buttonStyle(.plain)
+        .glassEffect(.regular.interactive(), in: .capsule)
+        .accessibilityLabel(partner)
+        .accessibilityHint("Öffnet das Profil.")
+        .accessibilityIdentifier("chat.profile")
+    }
+
+    private var jobDetailsButton: some View {
+        Button { showDetails = true } label: {
+            Image(systemName: "briefcase")
+                .resizable()
+                .scaledToFit()
+                .fontWeight(.medium)
+                .foregroundStyle(JobBridgeTheme.accent)
+                .frame(width: 19, height: 19)
+                .frame(width: 44, height: 44)
+                .contentShape(.circle)
+        }
+        .buttonStyle(.plain)
+        .glassEffect(.regular.interactive(), in: .circle)
+        .accessibilityLabel("Jobdetails ansehen")
+        .accessibilityIdentifier("chat.jobDetails")
+    }
+
     private var nameWidth: CGFloat {
         // Leave the native back button and the call action their own hit targets.
         let chrome: CGFloat = 88
-        let photo: CGFloat = typeSize.isAccessibilitySize ? 0 : 40
-        let actions: CGFloat = (showsJob ? 46 : 0) + (writable ? 54 : 0)
-        return min(300, max(52, viewportWidth - chrome - photo - actions))
+        let capsuleInsets: CGFloat = typeSize.isAccessibilitySize ? 24 : 19
+        let photo: CGFloat = typeSize.isAccessibilitySize ? 0 : 36
+        let actions: CGFloat = (showsJob ? 52 : 0) + (writable ? 54 : 0)
+        return min(300, max(52, viewportWidth - chrome - capsuleInsets - photo - actions))
     }
 
     private var contactPlacement: ToolbarItemPlacement {
@@ -315,7 +359,11 @@ struct ConversationView: View {
     }
 
     private var composer: some View {
-        VStack(spacing: 5) {
+        VStack(alignment: .leading, spacing: 7) {
+            if showActions {
+                attachmentActions
+                    .transition(reduceMotion ? .opacity : .scale(scale: 0.9, anchor: .bottomLeading).combined(with: .opacity))
+            }
             if let photo {
                 HStack(spacing: 10) {
                     if let preview=photo.thumbnail {
@@ -327,31 +375,19 @@ struct ConversationView: View {
                 }.padding(.horizontal,12)
             }
             HStack(alignment: .bottom, spacing: 7) {
-                chatGestureButton("plus", title: "Chat-Aktionen", alternate: "Fotos auswählen") { showActions = true } hold: { showPhotos = true }
-                    .accessibilityIdentifier("chat.photo").disabled(sending || loadingPhoto)
-                    .popover(isPresented: $showActions, arrowEdge:.bottom) {
-                        VStack(alignment:.leading,spacing:4) {
-                            PhotosPicker(selection:$photoItem, matching:.images, preferredItemEncoding:.compatible) {
-                                Label("Fotos", systemImage:"photo.on.rectangle").frame(minHeight: 44)
-                            }
-                            Button { planning = true } label: { Label("Telefonat planen", systemImage:"calendar.badge.clock").frame(minHeight:44) }
-                        }
-                        .buttonStyle(.borderless).padding(12)
-                        .presentationCompactAdaptation(.popover)
-                        .sheet(isPresented: $planning, onDismiss: { showActions = false }) {
-                            ChatPlanCallSheet(thread: conversation.id) {
-                                await callHistory.refresh(conversation.id); await refresh(); changed = true
-                            }.presentationDetents([.medium, .large])
-                        }
-                    }
-                    .photosPicker(isPresented: $showPhotos, selection: $photoItem, matching: .images, preferredItemEncoding: .compatible)
-                    .onChange(of: photoItem) { _, value in if value != nil { showActions = false } }
+                chatGestureButton("plus", title: showActions ? "Menü schließen" : "Chat-Aktionen",
+                                  alternate: "Fotos auswählen", rotation: showActions ? 45 : 0) {
+                    setActions(!showActions)
+                } hold: { openPhotos() }
+                .accessibilityIdentifier("chat.photo")
+                .disabled(sending || loadingPhoto)
 
                 TextField(photo == nil ? "Nachricht" : "Bildunterschrift", text: Binding(get: { draft }, set: { value in
                     draft = value
                     typing.changed(value)
                 }), axis: .vertical)
                     .focused($draftFocused)
+                    .simultaneousGesture(TapGesture().onEnded { if showActions { setActions(false) } })
                     .onChange(of: draftFocused) { _, focused in if !focused { typing.stop() } }
                     .accessibilityIdentifier("chat.draft").accessibilityLabel(photo == nil ? "Nachricht" : "Bildunterschrift")
                     .font(.body).lineLimit(1...5).textFieldStyle(.plain)
@@ -363,10 +399,60 @@ struct ConversationView: View {
         }
     }
 
-    private func chatGestureButton(_ symbol: String, title: String, alternate: String,
+    private var attachmentActions: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Button(action: openPhotos) {
+                actionLabel("Fotos", symbol: "photo.on.rectangle")
+            }
+            .accessibilityIdentifier("chat.actions.photos")
+            .accessibilityFocused($focusFirstAction)
+            Button {
+                setActions(false)
+                draftFocused = false
+                planning = true
+            } label: { actionLabel("Telefonat planen", symbol: "calendar.badge.clock") }
+            .accessibilityIdentifier("chat.actions.schedule")
+        }
+        .buttonStyle(.plain)
+        .padding(6)
+        .glassEffect(.regular, in: .rect(cornerRadius: 22))
+        .accessibilityElement(children: .contain)
+        .accessibilityAction(.escape) { setActions(false) }
+        .onAppear { focusFirstAction = true }
+    }
+
+    private func actionLabel(_ title: LocalizedStringKey, symbol: String) -> some View {
+        HStack(spacing: 12) {
+            Image(systemName: symbol)
+                .font(.body.weight(.medium)).foregroundStyle(JobBridgeTheme.accent)
+                .frame(width: 24).accessibilityHidden(true)
+            Text(title).font(.body.weight(.medium))
+                .fixedSize(horizontal: false, vertical: true)
+                .layoutPriority(1)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .padding(.horizontal, 12)
+        .frame(maxWidth: typeSize.isAccessibilitySize ? .infinity : 224, minHeight: 48, alignment: .leading)
+        .contentShape(.rect)
+    }
+
+    private func setActions(_ open: Bool) {
+        withAnimation(reduceMotion ? .linear(duration: 0.12) : .snappy(duration: 0.24, extraBounce: 0)) {
+            showActions = open
+        }
+    }
+
+    private func openPhotos() {
+        setActions(false)
+        draftFocused = false
+        showPhotos = true
+    }
+
+    private func chatGestureButton(_ symbol: String, title: String, alternate: String, rotation: Double = 0,
                                    tap: @escaping () -> Void, hold: @escaping () -> Void) -> some View {
         Image(systemName: symbol).font(.body.weight(.semibold))
-            .foregroundStyle(JobBridgeTheme.buttonBlue)
+            .rotationEffect(.degrees(rotation))
+            .foregroundStyle(JobBridgeTheme.accent)
             .frame(width: 44, height: 44).contentShape(.circle)
             .glassEffect(.regular.interactive(), in: .circle)
             .gesture(LongPressGesture(minimumDuration: 0.45).exclusively(before: TapGesture()).onEnded { value in
@@ -380,6 +466,7 @@ struct ConversationView: View {
     private var sendControl: some View {
         let visible = canSend || sending
         return Button {
+            if showActions { setActions(false) }
             typing.stop()
             let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
             Task { if let photo { await sendPhoto(photo) } else { _ = await submit(text, fromDraft: true) } }

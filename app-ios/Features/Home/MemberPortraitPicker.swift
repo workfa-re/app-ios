@@ -5,65 +5,144 @@ import Supabase
 import SwiftUI
 import UniformTypeIdentifiers
 
-struct MemberPortraitPicker: View {
-    let owner: UUID
-    let previousURL: String?
-    @EnvironmentObject private var session: JobBridgeSessionStore
-    @State private var selection: PhotosPickerItem?
-    @State private var saving = false
-    @State private var failure: String?
-    @State private var deleting = false
+struct MemberEditorPortrait: View {
+    let url: URL?
+    let name: String
+    var size: CGFloat = 44
+    var draft: CGImage?
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            PhotosPicker(selection: $selection, matching: .images, preferredItemEncoding: .current) {
-                Label(previousURL == nil ? "Profilbild hinzufügen" : "Profilbild ändern", systemImage: "photo")
+        Circle().fill(JobBridgeTheme.buttonBlue.opacity(0.10))
+            .frame(width: size, height: size)
+            .overlay {
+                let initials = name.split(whereSeparator: \.isWhitespace).prefix(2).compactMap(\.first)
+                Text(verbatim: String(initials).uppercased())
+                    .font(.system(size: size * 0.34, weight: .semibold)).foregroundStyle(JobBridgeTheme.accent)
             }
-            if previousURL != nil {
-                Button("Profilbild entfernen", role: .destructive) { deleting = true }.font(.subheadline)
+            .overlay {
+                if let draft {
+                    Image(decorative: draft, scale: 1).resizable().scaledToFill()
+                } else if let url {
+                    AsyncImage(url: url) { phase in
+                        if let image = phase.image { image.resizable().scaledToFill() }
+                    }
+                }
             }
-            if saving { ProgressView() }
-            if let failure { Text(verbatim: failure).font(.footnote).foregroundStyle(.red) }
+            .clipShape(.circle).accessibilityHidden(true)
+    }
+}
+
+struct MemberPortraitPicker: View {
+    let owner: UUID
+    let name: String
+    @EnvironmentObject private var session: JobBridgeSessionStore
+    @Environment(\.dismiss) private var dismiss
+    @State private var expectedURL: String?
+    @State private var selection: PhotosPickerItem?
+    @State private var draft: PortraitFile?
+    @State private var removing = false
+    @State private var loading = false
+    @State private var saving = false
+    @State private var failure: String?
+
+    init(owner: UUID, previousURL: String?, name: String) {
+        self.owner = owner
+        self.name = name
+        _expectedURL = State(initialValue: previousURL)
+    }
+
+    private var hasChanges: Bool { draft != nil || removing }
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(spacing: 20) {
+                    MemberEditorPortrait(url: removing ? nil : session.avatarURL, name: name, size: 132, draft: draft?.preview)
+                    PhotosPicker(selection: $selection, matching: .images, preferredItemEncoding: .current) {
+                        Label("Foto auswählen", systemImage: "photo")
+                    }
+                    .buttonStyle(.bordered).controlSize(.large).accessibilityIdentifier("profile.photo.choose")
+                    if expectedURL != nil && !removing {
+                        Button("Foto entfernen", role: .destructive) {
+                            draft = nil
+                            selection = nil
+                            removing = true
+                            failure = nil
+                        }
+                    }
+                    if loading || saving { ProgressView() }
+                    if let failure { Text(verbatim: failure).font(.footnote).foregroundStyle(.red) }
+                }
+                .padding().frame(maxWidth: .infinity)
+                .disabled(saving || loading)
+            }
+            .navigationTitle("Profilbild")
+            #if os(iOS) || os(visionOS)
+            .navigationBarTitleDisplayMode(.inline)
+            #endif
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button { dismiss() } label: { Image(systemName: "xmark") }
+                        .accessibilityLabel("Abbrechen").disabled(saving)
+                        .accessibilityIdentifier("profile.photo.cancel")
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Foto sichern") { Task { await save() } }
+                        .disabled(saving || loading || !hasChanges)
+                        .accessibilityIdentifier("profile.photo.save")
+                }
+            }
         }
-        .disabled(saving)
-        .onChange(of: selection) { _, item in
-            guard let item else { return }
-            Task { await save(item) }
-        }
-        .confirmationDialog("Profilbild entfernen?", isPresented: $deleting, titleVisibility: .visible) {
-            Button("Profilbild entfernen", role: .destructive) { Task { await save(nil) } }
-            Button("Abbrechen", role: .cancel) {}
+        .interactiveDismissDisabled(saving || hasChanges)
+        .task(id: selection) {
+            guard let item = selection else { return }
+            loading = true
+            failure = nil
+            defer { if !Task.isCancelled { loading = false; selection = nil } }
+            do {
+                guard let photo = try await item.loadTransferable(type: PortraitFile.self) else { throw CocoaError(.fileReadCorruptFile) }
+                try Task.checkCancellation()
+                draft = photo
+                removing = false
+            } catch {
+                if !Task.isCancelled { failure = "Das Foto konnte nicht geöffnet werden. Wähle bitte ein anderes Bild." }
+            }
         }
     }
 
-    private func save(_ item: PhotosPickerItem?) async {
+    private func save() async {
         let client = JobBridgeSupabaseClient.shared
-        guard !saving, session.userID == owner, client.auth.currentSession?.user.id == owner else { return }
+        guard !saving, !loading, hasChanges else { return }
+        guard session.userID == owner, client.auth.currentSession?.user.id == owner else {
+            failure = "Bitte melde dich erneut an."
+            return
+        }
         saving = true
         failure = nil
-        defer { saving = false; selection = nil }
+        defer { saving = false }
         do {
-            var jpeg: AnyJSON = .null
-            if let item {
-                guard let photo = try await item.loadTransferable(type: PortraitFile.self) else { throw CocoaError(.fileReadCorruptFile) }
-                jpeg = .string(photo.jpeg.base64EncodedString())
-            }
-            guard !Task.isCancelled, session.userID == owner else { return }
             try await client.rpc("set_member_portrait", params: [
-                "p_owner": .string(owner.uuidString), "p_expected_url": previousURL.map(AnyJSON.string) ?? .null, "p_jpeg": jpeg
+                "p_owner": .string(owner.uuidString), "p_expected_url": expectedURL.map(AnyJSON.string) ?? .null,
+                "p_jpeg": draft.map { AnyJSON.string($0.jpeg.base64EncodedString()) } ?? .null
             ]).execute()
             await session.loadProfile()
+            if session.userID == owner { dismiss() }
         } catch {
             if let issue = error as? PostgrestError, issue.code == "40001" {
                 await session.loadProfile()
-                failure = "Das Profilbild wurde inzwischen geändert. Wähle dein Foto erneut aus."
-            } else { failure = "Das Foto konnte nicht gespeichert werden. Versuche es mit einem anderen Bild erneut." }
+                expectedURL = session.profile?.avatar
+                draft = nil
+                removing = false
+                failure = "Dein Profilbild wurde inzwischen geändert. Wähle das gewünschte Foto erneut aus."
+            } else { failure = "Das Foto konnte nicht gespeichert werden. Versuche es erneut." }
         }
     }
 }
 
 private nonisolated struct PortraitFile: Transferable {
     let jpeg: Data
+    let preview: CGImage
+
     static var transferRepresentation: some TransferRepresentation {
         FileRepresentation(importedContentType: .image) { input in
             let url = input.file
@@ -89,7 +168,7 @@ private nonisolated struct PortraitFile: Transferable {
             else { throw CocoaError(.fileWriteUnknown) }
             CGImageDestinationAddImage(destination, resized, [kCGImageDestinationLossyCompressionQuality: 0.8] as CFDictionary)
             guard CGImageDestinationFinalize(destination), data.length <= 196608 else { throw CocoaError(.fileWriteUnknown) }
-            return PortraitFile(jpeg: data as Data)
+            return PortraitFile(jpeg: data as Data, preview: resized)
         }
     }
 }
