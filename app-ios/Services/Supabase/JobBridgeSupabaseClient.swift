@@ -9,8 +9,11 @@ import Foundation
 import Supabase
 
 enum JobBridgeSupabaseClient {
+    nonisolated static let projectURL = URL(string: "https://fqaditikccbxivpxukxp.supabase.co")!
+    nonisolated static let publishableKey = "sb_publishable_PZ_NEBtb7fHdRyXvUt3tdQ_3x6tsJqP"
     nonisolated static let shared = SupabaseClient(
-        supabaseURL: URL(string: "https://fqaditikccbxivpxukxp.supabase.co")!,
-        supabaseKey: "sb_publishable_PZ_NEBtb7fHdRyXvUt3tdQ_3x6tsJqP"
+        supabaseURL: projectURL,
+        supabaseKey: publishableKey,
+        options: .init(auth: .init(emitLocalSessionAsInitialSession: true))
     )
 }

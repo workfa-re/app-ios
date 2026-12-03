@@ -1,335 +1,121 @@
-//
-//  EntryFlowView.swift
-//  app-ios
-//
-//  Created by rezan on 23.03.26.
-//
-
 import SwiftUI
 
 struct EntryFlowView: View {
-    @Environment(\.colorScheme) private var colorScheme
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.displayScale) private var displayScale
-    @Environment(\.openURL) private var openURL
-    @EnvironmentObject private var sessionStore: JobBridgeSessionStore
-
-    @StateObject private var model = EntryFlowModel()
-    @FocusState private var focusedField: EntryFlowModel.LoginField?
-
-    private var palette: JobBridgePalette {
-        JobBridgePalette(colorScheme: colorScheme)
-    }
-
-    private let registrationWebsiteURL = URL(string: "https://app.jobbridge.app")!
-
-    private var stageTransition: AnyTransition {
-        if reduceMotion {
-            return .opacity
-        }
-
-        let insertionEdge: Edge = model.movingForward ? .trailing : .leading
-        let removalEdge: Edge = model.movingForward ? .leading : .trailing
-
-        return .asymmetric(
-            insertion: .move(edge: insertionEdge)
-                .combined(with: .opacity)
-                .combined(with: .scale(scale: 0.985)),
-            removal: .move(edge: removalEdge)
-                .combined(with: .opacity)
-        )
-    }
-
-    private var stageAnimation: Animation {
-        reduceMotion
-            ? .easeInOut(duration: 0.16)
-            : .snappy(duration: 0.34, extraBounce: 0.02)
-    }
-
-    private var loginAlertBinding: Binding<Bool> {
-        Binding(
-            get: { sessionStore.authenticationErrorMessage != nil },
-            set: { isPresented in
-                if !isPresented {
-                    sessionStore.clearAuthenticationError()
-                }
-            }
-        )
-    }
-
-    private var loginPrimaryTitle: LocalizedStringKey {
-        sessionStore.isAuthenticating ? "Anmelden..." : "Anmelden"
-    }
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @ScaledMetric(relativeTo: .largeTitle) private var displaySize: CGFloat = 43
 
     var body: some View {
-        GeometryReader { proxy in
-            let layout = EntryFlowLayout(proxy: proxy, displayScale: displayScale)
+        NavigationStack {
+            GeometryReader { proxy in
+                let wide = proxy.size.width >= 720 && proxy.size.width > proxy.size.height && !typeSize.isAccessibilitySize
 
-            ZStack {
-                JobBridgeBackdrop(palette: palette)
-                    .frame(width: layout.viewportWidth, height: layout.viewportHeight)
-
-                ScrollView(.vertical, showsIndicators: false) {
-                    VStack(spacing: 0) {
-                        HStack(spacing: 0) {
-                            Spacer(minLength: 0)
-
-                            stageShell
-                                .frame(width: layout.shellWidth)
-
-                            Spacer(minLength: 0)
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 0) {
+                        JobBridgeBrandHeading(title: "JobBridge")
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        if wide {
+                            HStack(alignment: .center, spacing: 36) {
+                                VStack(alignment: .leading, spacing: 20) {
+                                    headline
+                                    actions
+                                }
+                                portrait(aspectRatio: 1.14)
+                            }
+                            .padding(.top, 12)
+                            .frame(maxHeight: .infinity)
+                        } else {
+                            headline
+                                .padding(.top, 27)
+                            portrait(aspectRatio: 1.04)
+                                .padding(.top, 22)
+                            Spacer(minLength: 30)
+                            actions
                         }
-                        .frame(width: layout.viewportWidth, alignment: .center)
                     }
-                    .frame(width: layout.viewportWidth, alignment: .center)
-                    .frame(
-                        minHeight: layout.minimumContentHeight,
-                        alignment: .center
-                    )
-                    .padding(.vertical, layout.verticalInset)
+                    .frame(maxWidth: wide ? 940 : JobBridgeTheme.columnWidth)
+                    .padding(.horizontal, JobBridgeTheme.pageInset)
+                    .padding(.top, 10)
+                    .padding(.bottom, 14)
+                    .frame(maxWidth: .infinity, minHeight: proxy.size.height)
                 }
-                .frame(width: layout.viewportWidth, height: layout.viewportHeight, alignment: .center)
-                .contentMargins(.horizontal, 0, for: .scrollContent)
-                .contentMargins(.horizontal, 0, for: .scrollIndicators)
                 .scrollBounceBehavior(.basedOnSize)
             }
-            .frame(width: layout.viewportWidth, height: layout.viewportHeight, alignment: .center)
-            .background(palette.backgroundBase)
-            .clipped()
+            .background(JobBridgeTheme.canvas.ignoresSafeArea())
+            .navigationTitle("JobBridge")
+            #if os(iOS) || os(visionOS)
+            .toolbar(.hidden, for: .navigationBar)
+            #endif
         }
-        .ignoresSafeArea()
-        .sensoryFeedback(.selection, trigger: model.stage)
-        .sensoryFeedback(.selection, trigger: model.selectedRoute)
-        .sensoryFeedback(.success, trigger: sessionStore.isSignedIn)
-        .alert("Anmeldung fehlgeschlagen", isPresented: loginAlertBinding) {
-            Button("OK", role: .cancel) { }
-        } message: {
-            Text(sessionStore.authenticationErrorMessage ?? "Bitte versuche es erneut.")
-        }
-        .animation(stageAnimation, value: model.selectedRoute)
-        .onChange(of: model.stage) { _, newStage in
-            if newStage == .login {
-                DispatchQueue.main.async {
-                    focusedField = .email
+    }
+
+    private var headline: some View {
+        Text("FINDE JOBS\nIN DEINER NÄHE.")
+            .font(.system(size: displaySize, weight: .bold))
+            .tracking(-displaySize * 0.035)
+            .lineHeight(.exact(points: displaySize * 1.02))
+            .foregroundStyle(JobBridgeTheme.accent)
+            .lineLimit(typeSize.isAccessibilitySize ? nil : 2)
+            .minimumScaleFactor(0.72)
+            .fixedSize(horizontal: false, vertical: true)
+            .accessibilityLabel("Finde Jobs in deiner Nähe.")
+            .accessibilityAddTraits(.isHeader)
+    }
+
+    private func portrait(aspectRatio: CGFloat) -> some View {
+        Color.clear
+            .aspectRatio(aspectRatio, contentMode: .fit)
+            .overlay {
+                Image("NeighborhoodPortrait")
+                    .resizable()
+                    .scaledToFill()
+            }
+            .clipShape(PortraitShape())
+            .accessibilityHidden(true)
+    }
+
+    private var actions: some View {
+        GlassEffectContainer(spacing: 8) {
+            VStack(spacing: 12) {
+                NavigationLink {
+                    LoginView()
+                } label: {
+                    JobBridgeButtonLabel(title: "Einloggen")
+                        .frame(minHeight: 40)
                 }
-            } else {
-                focusedField = nil
+                .jobBridgePrimaryAction()
+                .accessibilityIdentifier("welcome.login")
+
+                Link(destination: JobBridgeWeb.registration) {
+                    JobBridgeButtonLabel(title: "Konto erstellen")
+                        .frame(minHeight: 40)
+                        .foregroundStyle(.primary)
+                }
+                .jobBridgeSecondaryAction()
+                .accessibilityHint("Öffnet die Kontoerstellung im Browser.")
+                .accessibilityIdentifier("welcome.register")
             }
         }
     }
-
-    private var stageShell: some View {
-        GlassEffectContainer(spacing: 22) {
-            VStack(alignment: .leading, spacing: JobBridgeTokens.shellSpacing) {
-                EntryFlowHeader(
-                    stage: model.stage,
-                    palette: palette,
-                    stageTransition: stageTransition
-                )
-
-                EntryFlowStageContent(
-                    model: model,
-                    palette: palette,
-                    stageTransition: stageTransition,
-                    focusedField: $focusedField,
-                    onLoginSubmit: submitLogin
-                )
-
-                stageActions
-            }
-        }
-        .padding(.horizontal, JobBridgeTokens.shellHorizontalPadding)
-        .padding(.vertical, JobBridgeTokens.shellVerticalPadding)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background {
-            RoundedRectangle(cornerRadius: JobBridgeTokens.shellCornerRadius, style: .continuous)
-                .fill(palette.shellFill)
-                .overlay {
-                    RoundedRectangle(cornerRadius: JobBridgeTokens.shellCornerRadius, style: .continuous)
-                        .fill(
-                            LinearGradient(
-                                colors: [
-                                    palette.shellHighlight,
-                                    .clear,
-                                    palette.shellLowlight
-                                ],
-                                startPoint: .topLeading,
-                                endPoint: .bottomTrailing
-                            )
-                        )
-                }
-                .overlay {
-                    RoundedRectangle(cornerRadius: JobBridgeTokens.shellCornerRadius, style: .continuous)
-                        .strokeBorder(palette.shellStroke, lineWidth: 1)
-                }
-                .shadow(color: palette.shellShadow, radius: 28, x: 0, y: 22)
-                .shadow(color: Color.white.opacity(palette.isDarkMode ? 0.02 : 0.26), radius: 18, x: -8, y: -10)
-        }
-    }
-
-    @ViewBuilder
-    private var stageActions: some View {
-        switch model.stage {
-        case .welcome:
-            JobBridgeActionButton(
-                palette: palette,
-                title: "Jetzt starten",
-                role: .primary,
-                isEnabled: true,
-                action: {
-                    transition(to: .routeSelection, direction: .forward)
-                }
-            )
-
-        case .routeSelection:
-            EntryActionRow(
-                palette: palette,
-                secondaryTitle: "Zurück",
-                secondaryAction: {
-                    transition(to: .welcome, direction: .backward)
-                },
-                primaryTitle: "Weiter",
-                primaryAction: continueRouteSelection,
-                primaryEnabled: model.selectedRoute != nil
-            )
-
-        case .login:
-            EntryActionRow(
-                palette: palette,
-                secondaryTitle: "Zurück",
-                secondaryAction: {
-                    transition(to: .routeSelection, direction: .backward)
-                },
-                primaryTitle: loginPrimaryTitle,
-                primaryAction: submitLogin,
-                primaryEnabled: model.isLoginEnabled && !sessionStore.isAuthenticating
-            )
-
-        case .registerPlaceholder:
-            EntryActionRow(
-                palette: palette,
-                secondaryTitle: "Zurück",
-                secondaryAction: {
-                    transition(to: .routeSelection, direction: .backward)
-                },
-                primaryTitle: "Im Browser öffnen",
-                primaryAction: openRegistrationWebsite,
-                primaryEnabled: true
-            )
-        }
-    }
-
-    private func continueRouteSelection() {
-        guard let nextStage = model.nextStageFromSelection else { return }
-        transition(to: nextStage, direction: .forward)
-    }
-
-    private func submitLogin() {
-        guard model.isLoginEnabled, !sessionStore.isAuthenticating else { return }
-
-        focusedField = nil
-
-        Task {
-            await sessionStore.signIn(
-                email: model.email,
-                password: model.password
-            )
-        }
-    }
-
-    private func transition(to stage: EntryFlowModel.Stage, direction: TransitionDirection) {
-        focusedField = nil
-
-        withAnimation(stageAnimation) {
-            switch direction {
-            case .forward:
-                model.goForward(to: stage)
-            case .backward:
-                model.goBackward(to: stage)
-            }
-        }
-    }
-
-    private func openRegistrationWebsite() {
-        openURL(registrationWebsiteURL)
-    }
-
 }
 
-private enum TransitionDirection {
-    case forward
-    case backward
-}
+private struct PortraitShape: Shape {
+    func path(in rect: CGRect) -> Path {
+        let span = min(rect.width, rect.height)
+        let arch = span * 0.33
+        let diagonal = span * 0.23
+        let corner = span * 0.035
 
-private struct EntryFlowLayout {
-    let viewportWidth: CGFloat
-    let viewportHeight: CGFloat
-    let horizontalInset: CGFloat
-    let verticalInset: CGFloat
-    let shellWidth: CGFloat
-    let minimumContentHeight: CGFloat
-
-    init(proxy: GeometryProxy, displayScale: CGFloat) {
-        self.viewportWidth = EntryFlowLayout.aligned(proxy.size.width, displayScale: displayScale)
-        self.viewportHeight = EntryFlowLayout.aligned(proxy.size.height, displayScale: displayScale)
-
-        self.horizontalInset = EntryFlowLayout.adaptiveInset(
-            viewportWidth * 0.052,
-            minimum: JobBridgeTokens.screenHorizontalPaddingMin,
-            maximum: JobBridgeTokens.screenHorizontalPaddingMax,
-            displayScale: displayScale
-        )
-        self.verticalInset = EntryFlowLayout.adaptiveInset(
-            viewportHeight * 0.031,
-            minimum: JobBridgeTokens.screenVerticalPaddingMin,
-            maximum: JobBridgeTokens.screenVerticalPaddingMax,
-            displayScale: displayScale
-        )
-
-        let availableWidth = max(viewportWidth - (horizontalInset * 2), 0)
-
-        self.shellWidth = EntryFlowLayout.aligned(
-            min(JobBridgeTokens.shellMaxWidth, availableWidth),
-            displayScale: displayScale
-        )
-        self.minimumContentHeight = EntryFlowLayout.aligned(
-            max(viewportHeight - (verticalInset * 2), 0),
-            displayScale: displayScale
-        )
-    }
-
-    private static func adaptiveInset(
-        _ value: CGFloat,
-        minimum: CGFloat,
-        maximum: CGFloat,
-        displayScale: CGFloat
-    ) -> CGFloat {
-        aligned(min(max(value, minimum), maximum), displayScale: displayScale)
-    }
-
-    private static func aligned(_ value: CGFloat, displayScale: CGFloat) -> CGFloat {
-        guard displayScale > 0 else { return value }
-        return (value * displayScale).rounded(.down) / displayScale
+        var path = Path()
+        path.move(to: CGPoint(x: rect.minX + arch, y: rect.minY))
+        path.addArc(tangent1End: CGPoint(x: rect.maxX, y: rect.minY),
+                    tangent2End: CGPoint(x: rect.maxX, y: rect.maxY), radius: corner)
+        path.addLine(to: CGPoint(x: rect.maxX, y: rect.maxY - diagonal))
+        path.addLine(to: CGPoint(x: rect.maxX - diagonal, y: rect.maxY))
+        path.addArc(tangent1End: CGPoint(x: rect.minX, y: rect.maxY),
+                    tangent2End: CGPoint(x: rect.minX, y: rect.minY), radius: corner)
+        path.addArc(tangent1End: CGPoint(x: rect.minX, y: rect.minY),
+                    tangent2End: CGPoint(x: rect.minX + arch, y: rect.minY), radius: arch)
+        path.closeSubpath()
+        return path
     }
 }
-
-#if !NO_PREVIEWS
-#Preview("Dark") {
-    EntryFlowView()
-        .preferredColorScheme(.dark)
-        .environmentObject(JobBridgeSessionStore())
-}
-
-#Preview("Light") {
-    EntryFlowView()
-        .preferredColorScheme(.light)
-        .environmentObject(JobBridgeSessionStore())
-}
-
-#Preview("Accessibility") {
-    EntryFlowView()
-        .preferredColorScheme(.dark)
-        .environment(\.dynamicTypeSize, .accessibility2)
-        .environmentObject(JobBridgeSessionStore())
-}
-#endif

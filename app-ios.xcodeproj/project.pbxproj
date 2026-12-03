@@ -6,17 +6,50 @@
 	objectVersion = 77;
 	objects = {
 
+/* Begin PBXCopyFilesBuildPhase section */
+		83B7CBDE2612031200000008 /* Embed App Extensions */ = {isa = PBXCopyFilesBuildPhase; buildActionMask = 2147483647; dstPath = ""; dstSubfolderSpec = 13; files = (83B7CBDE2612031200000007, ); name = "Embed App Extensions"; runOnlyForDeploymentPostprocessing = 0; };
+/* End PBXCopyFilesBuildPhase section */
+
+/* Begin PBXContainerItemProxy section */
+		83B7CBDE2612031200000009 /* Extension target proxy */ = {isa = PBXContainerItemProxy; containerPortal = 25ADEF482F7173580066AF69; proxyType = 1; remoteGlobalIDString = 83B7CBDE2612031200000001; remoteInfo = JobBridgeNotificationService; };
+/* End PBXContainerItemProxy section */
+
+/* Begin PBXTargetDependency section */
+		83B7CBDE261203120000000A /* JobBridgeNotificationService */ = {isa = PBXTargetDependency; platformFilter = ios; target = 83B7CBDE2612031200000001; targetProxy = 83B7CBDE2612031200000009; };
+/* End PBXTargetDependency section */
+
 /* Begin PBXBuildFile section */
+		8EA04A0B2F80000000EF1101 /* WebRTC in Frameworks */ = {isa = PBXBuildFile; productRef = 8EA04A0B2F80000000EF1102 /* WebRTC */; };
 		7A4E6B0A2F72C5B000C9A1D0 /* Supabase in Frameworks */ = {isa = PBXBuildFile; productRef = 7A4E6B092F72C5B000C9A1D0 /* Supabase */; };
+		83B7CBDE261203120000000D /* NotificationService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 83B7CBDE261203120000000B; };
+		83B7CBDE261203120000000E /* CommunicationContext.swift in Sources */ = {isa = PBXBuildFile; fileRef = 83B7CBDE261203120000000C; };
+		83B7CBDE2612031200000007 /* JobBridgeNotificationService.appex in Embed App Extensions */ = {isa = PBXBuildFile; fileRef = 83B7CBDE2612031200000006; platformFilter = ios; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
-		25ADEF502F7173580066AF69 /* app-ios.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = "app-ios.app"; sourceTree = BUILT_PRODUCTS_DIR; };
+		25ADEF502F7173580066AF69 /* JobBridge.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = JobBridge.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		83B7CBDE261203120000000B /* NotificationService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotificationService.swift; sourceTree = "<group>"; };
+		83B7CBDE261203120000000C /* CommunicationContext.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "app-ios/Features/Notifications/CommunicationContext.swift"; sourceTree = SOURCE_ROOT; };
+		83B7CBDE2612031200000006 /* JobBridgeNotificationService.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = JobBridgeNotificationService.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
+
+/* Begin PBXFileSystemSynchronizedBuildFileExceptionSet section */
+		94552B27EC694113A873D63E /* Exceptions for "app-ios" folder in "app-ios" target */ = {
+			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
+			membershipExceptions = (
+				Info.plist,
+				JobBridge_iOS_Native_Design_Playbook.md,
+			);
+			target = 25ADEF4F2F7173580066AF69 /* app-ios */;
+		};
+/* End PBXFileSystemSynchronizedBuildFileExceptionSet section */
 
 /* Begin PBXFileSystemSynchronizedRootGroup section */
 		25ADEF522F7173580066AF69 /* app-ios */ = {
 			isa = PBXFileSystemSynchronizedRootGroup;
+			exceptions = (
+				94552B27EC694113A873D63E /* Exceptions for "app-ios" folder in "app-ios" target */,
+			);
 			path = "app-ios";
 			sourceTree = "<group>";
 		};
@@ -27,6 +60,7 @@
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				8EA04A0B2F80000000EF1101 /* WebRTC in Frameworks */,
 				7A4E6B0A2F72C5B000C9A1D0 /* Supabase in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -37,6 +71,7 @@
 		25ADEF472F7173580066AF69 = {
 			isa = PBXGroup;
 			children = (
+				83B7CBDE261203120000000F /* JobBridgeNotificationService */,
 				25ADEF522F7173580066AF69 /* app-ios */,
 				25ADEF512F7173580066AF69 /* Products */,
 			);
@@ -45,11 +80,13 @@
 		25ADEF512F7173580066AF69 /* Products */ = {
 			isa = PBXGroup;
 			children = (
-				25ADEF502F7173580066AF69 /* app-ios.app */,
+				25ADEF502F7173580066AF69 /* JobBridge.app */,
+				83B7CBDE2612031200000006 /* JobBridgeNotificationService.appex */,
 			);
 			name = Products;
 			sourceTree = "<group>";
 		};
+		83B7CBDE261203120000000F /* JobBridgeNotificationService */ = {isa = PBXGroup; children = (83B7CBDE261203120000000B, 83B7CBDE261203120000000C, ); path = JobBridgeNotificationService; sourceTree = "<group>"; };
 /* End PBXGroup section */
 
 /* Begin PBXNativeTarget section */
@@ -60,21 +97,35 @@
 				25ADEF4C2F7173580066AF69 /* Sources */,
 				25ADEF4D2F7173580066AF69 /* Frameworks */,
 				25ADEF4E2F7173580066AF69 /* Resources */,
+				83B7CBDE2612031200000008 /* Embed App Extensions */,
 			);
 			buildRules = (
 			);
 			dependencies = (
+				83B7CBDE261203120000000A /* JobBridgeNotificationService */,
 			);
 			fileSystemSynchronizedGroups = (
 				25ADEF522F7173580066AF69 /* app-ios */,
 			);
 			name = "app-ios";
 			packageProductDependencies = (
+				8EA04A0B2F80000000EF1102 /* WebRTC */,
 				7A4E6B092F72C5B000C9A1D0 /* Supabase */,
 			);
-			productName = "app-ios";
-			productReference = 25ADEF502F7173580066AF69 /* app-ios.app */;
+			productName = JobBridge;
+			productReference = 25ADEF502F7173580066AF69 /* JobBridge.app */;
 			productType = "com.apple.product-type.application";
+		};
+		83B7CBDE2612031200000001 /* JobBridgeNotificationService */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 83B7CBDE2612031200000003;
+			buildPhases = (83B7CBDE2612031200000002, );
+			buildRules = ();
+			dependencies = ();
+			name = JobBridgeNotificationService;
+			productName = JobBridgeNotificationService;
+			productReference = 83B7CBDE2612031200000006;
+			productType = "com.apple.product-type.app-extension";
 		};
 /* End PBXNativeTarget section */
 
@@ -92,15 +143,16 @@
 				};
 			};
 			buildConfigurationList = 25ADEF4B2F7173580066AF69 /* Build configuration list for PBXProject "app-ios" */;
-			developmentRegion = en;
+			developmentRegion = de;
 			hasScannedForEncodings = 0;
 			knownRegions = (
-				en,
+				de,
 				Base,
 			);
 			mainGroup = 25ADEF472F7173580066AF69;
 			minimizedProjectReferenceProxies = 1;
 			packageReferences = (
+				8EA04A0B2F80000000EF1103 /* WebRTC */,
 				7A4E6B082F72C5B000C9A1D0 /* XCRemoteSwiftPackageReference "supabase-swift" */,
 			);
 			preferredProjectObjectVersion = 77;
@@ -108,6 +160,7 @@
 			projectDirPath = "";
 			projectRoot = "";
 			targets = (
+				83B7CBDE2612031200000001 /* JobBridgeNotificationService */,
 				25ADEF4F2F7173580066AF69 /* app-ios */,
 			);
 		};
@@ -131,6 +184,7 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		83B7CBDE2612031200000002 /* Extension sources */ = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (83B7CBDE261203120000000D, 83B7CBDE261203120000000E, ); runOnlyForDeploymentPostprocessing = 0; };
 /* End PBXSourcesBuildPhase section */
 
 /* Begin XCBuildConfiguration section */
@@ -169,7 +223,7 @@
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				COPY_PHASE_STRIP = NO;
 				DEBUG_INFORMATION_FORMAT = dwarf;
-				DEVELOPMENT_TEAM = 9RKBSRMXHG;
+				DEVELOPMENT_TEAM = FNMV4445HQ;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
 				ENABLE_TESTABILITY = YES;
 				ENABLE_USER_SCRIPT_SANDBOXING = YES;
@@ -231,7 +285,7 @@
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				COPY_PHASE_STRIP = NO;
 				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
-				DEVELOPMENT_TEAM = 9RKBSRMXHG;
+				DEVELOPMENT_TEAM = FNMV4445HQ;
 				ENABLE_NS_ASSERTIONS = NO;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
 				ENABLE_USER_SCRIPT_SANDBOXING = YES;
@@ -255,16 +309,18 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				"CODE_SIGN_ENTITLEMENTS[sdk=iphoneos*]" = JobBridgePush.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 1;
-				DEVELOPMENT_TEAM = 9RKBSRMXHG;
+				CURRENT_PROJECT_VERSION = 30;
+				DEVELOPMENT_TEAM = FNMV4445HQ;
 				ENABLE_APP_SANDBOX = YES;
 				ENABLE_HARDENED_RUNTIME = YES;
 				ENABLE_PREVIEWS = YES;
 				ENABLE_USER_SELECTED_FILES = readonly;
 				GENERATE_INFOPLIST_FILE = YES;
-				INFOPLIST_KEY_CFBundleDisplayName = JobBridge;
-				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.productivity";
+				INFOPLIST_FILE = "app-ios/Info.plist";
+				INFOPLIST_KEY_CFBundleDisplayName = "$(PRODUCT_NAME)";
+				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.business";
 				"INFOPLIST_KEY_UIApplicationSceneManifest_Generation[sdk=iphoneos*]" = YES;
 				"INFOPLIST_KEY_UIApplicationSceneManifest_Generation[sdk=iphonesimulator*]" = YES;
 				"INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents[sdk=iphoneos*]" = YES;
@@ -279,9 +335,9 @@
 				LD_RUNPATH_SEARCH_PATHS = "@executable_path/Frameworks";
 				"LD_RUNPATH_SEARCH_PATHS[sdk=macosx*]" = "@executable_path/../Frameworks";
 				MACOSX_DEPLOYMENT_TARGET = 26.2;
-				MARKETING_VERSION = 1.0;
-				PRODUCT_BUNDLE_IDENTIFIER = "jobbridge.app-ios";
-				PRODUCT_NAME = "$(TARGET_NAME)";
+				MARKETING_VERSION = 0.1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = me.rezan.jobbridge;
+				PRODUCT_NAME = JobBridge;
 				REGISTER_APP_GROUPS = YES;
 				SDKROOT = auto;
 				STRING_CATALOG_GENERATE_SYMBOLS = YES;
@@ -301,16 +357,18 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				"CODE_SIGN_ENTITLEMENTS[sdk=iphoneos*]" = JobBridgePush.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 1;
-				DEVELOPMENT_TEAM = 9RKBSRMXHG;
+				CURRENT_PROJECT_VERSION = 30;
+				DEVELOPMENT_TEAM = FNMV4445HQ;
 				ENABLE_APP_SANDBOX = YES;
 				ENABLE_HARDENED_RUNTIME = YES;
 				ENABLE_PREVIEWS = YES;
 				ENABLE_USER_SELECTED_FILES = readonly;
 				GENERATE_INFOPLIST_FILE = YES;
-				INFOPLIST_KEY_CFBundleDisplayName = JobBridge;
-				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.productivity";
+				INFOPLIST_FILE = "app-ios/Info.plist";
+				INFOPLIST_KEY_CFBundleDisplayName = "$(PRODUCT_NAME)";
+				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.business";
 				"INFOPLIST_KEY_UIApplicationSceneManifest_Generation[sdk=iphoneos*]" = YES;
 				"INFOPLIST_KEY_UIApplicationSceneManifest_Generation[sdk=iphonesimulator*]" = YES;
 				"INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents[sdk=iphoneos*]" = YES;
@@ -325,9 +383,9 @@
 				LD_RUNPATH_SEARCH_PATHS = "@executable_path/Frameworks";
 				"LD_RUNPATH_SEARCH_PATHS[sdk=macosx*]" = "@executable_path/../Frameworks";
 				MACOSX_DEPLOYMENT_TARGET = 26.2;
-				MARKETING_VERSION = 1.0;
-				PRODUCT_BUNDLE_IDENTIFIER = "jobbridge.app-ios";
-				PRODUCT_NAME = "$(TARGET_NAME)";
+				MARKETING_VERSION = 0.1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = me.rezan.jobbridge;
+				PRODUCT_NAME = JobBridge;
 				REGISTER_APP_GROUPS = YES;
 				SDKROOT = auto;
 				STRING_CATALOG_GENERATE_SYMBOLS = YES;
@@ -339,6 +397,50 @@
 				SWIFT_VERSION = 5.0;
 				TARGETED_DEVICE_FAMILY = "1,2,7";
 				XROS_DEPLOYMENT_TARGET = 26.2;
+			};
+			name = Release;
+		};
+		83B7CBDE2612031200000004 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_ENTITLEMENTS = JobBridgeNotificationService/Service.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 30;
+				DEVELOPMENT_TEAM = FNMV4445HQ;
+				INFOPLIST_FILE = JobBridgeNotificationService/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 26.2;
+				MARKETING_VERSION = 0.1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = me.rezan.jobbridge.NotificationService;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SKIP_INSTALL = YES;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SUPPORTS_MACCATALYST = NO;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		83B7CBDE2612031200000005 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_ENTITLEMENTS = JobBridgeNotificationService/Service.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 30;
+				DEVELOPMENT_TEAM = FNMV4445HQ;
+				INFOPLIST_FILE = JobBridgeNotificationService/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 26.2;
+				MARKETING_VERSION = 0.1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = me.rezan.jobbridge.NotificationService;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SKIP_INSTALL = YES;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SUPPORTS_MACCATALYST = NO;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
 			};
 			name = Release;
 		};
@@ -363,9 +465,11 @@
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;
 		};
+		83B7CBDE2612031200000003 /* Extension build configurations */ = {isa = XCConfigurationList; buildConfigurations = (83B7CBDE2612031200000004, 83B7CBDE2612031200000005, ); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
 /* End XCConfigurationList section */
 
 /* Begin XCRemoteSwiftPackageReference section */
+		8EA04A0B2F80000000EF1103 /* WebRTC */ = {isa = XCRemoteSwiftPackageReference; repositoryURL = "https://github.com/stasel/WebRTC.git"; requirement = {kind = exactVersion; version = 158.0.0; }; };
 		7A4E6B082F72C5B000C9A1D0 /* XCRemoteSwiftPackageReference "supabase-swift" */ = {
 			isa = XCRemoteSwiftPackageReference;
 			repositoryURL = "https://github.com/supabase/supabase-swift.git";
@@ -377,6 +481,7 @@
 /* End XCRemoteSwiftPackageReference section */
 
 /* Begin XCSwiftPackageProductDependency section */
+		8EA04A0B2F80000000EF1102 /* WebRTC */ = {isa = XCSwiftPackageProductDependency; package = 8EA04A0B2F80000000EF1103 /* WebRTC */; productName = WebRTC; };
 		7A4E6B092F72C5B000C9A1D0 /* Supabase */ = {
 			isa = XCSwiftPackageProductDependency;
 			package = 7A4E6B082F72C5B000C9A1D0 /* XCRemoteSwiftPackageReference "supabase-swift" */;

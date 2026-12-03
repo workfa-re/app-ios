@@ -9,6 +9,10 @@ import SwiftUI
 
 @main
 struct app_iosApp: App {
+    #if os(iOS)
+    @UIApplicationDelegateAdaptor(JobBridgeVoIP.self) private var pushDelegate
+    #endif
+
     var body: some Scene {
         WindowGroup {
             ContentView()

@@ -1,200 +1,146 @@
-//
-//  JobBridgeSessionStore.swift
-//  app-ios
-//
-//  Created by Codex on 26.06.26.
-//
-
-import Foundation
 import Combine
+import Foundation
 import Supabase
-
-struct JobBridgeUserProfile: Equatable, Sendable {
-    let id: UUID
-    let fullName: String?
-    let email: String?
-
-    var displayName: String? {
-        fullName?.trimmedNonEmpty ?? email?.trimmedNonEmpty
-    }
-}
 
 @MainActor
 final class JobBridgeSessionStore: ObservableObject {
-    enum SessionState: Equatable {
-        case loading
-        case signedOut
-        case signedIn
-    }
-
-    @Published private(set) var state: SessionState = .loading
-    @Published private(set) var user: User?
-    @Published private(set) var profile: JobBridgeUserProfile?
-    @Published private(set) var isAuthenticating = false
+    @Published private var user: User?
+    @Published private(set) var profile: MemberProfile?
+    @Published private(set) var profileUnavailable = false
     @Published private(set) var isSigningOut = false
-    @Published var authenticationErrorMessage: String?
 
     private let client: SupabaseClient
-    private var didBootstrap = false
 
     init(client: SupabaseClient = JobBridgeSupabaseClient.shared) {
         self.client = client
+        syncSession()
     }
 
-    var isSignedIn: Bool {
-        state == .signedIn && user != nil
-    }
+    var userID: UUID? { user?.id }
+    var email: String? { user?.email }
 
-    var isLoading: Bool {
-        state == .loading
-    }
-
-    var displayName: String {
-        profile?.displayName
-            ?? metadataDisplayName
-            ?? user?.email?.trimmedNonEmpty
-            ?? "JobBridge"
-    }
-
-    func bootstrap() async {
-        guard !didBootstrap else { return }
-        didBootstrap = true
-
-        if let currentSession = client.auth.currentSession {
-            apply(user: currentSession.user, profile: nil)
-        }
-
-        do {
-            let session = try await client.auth.session
-            await apply(session: session)
-        } catch {
-            if user == nil {
-                clearSession()
-            }
-        }
-    }
-
-    func signIn(email: String, password: String) async {
-        guard !isAuthenticating else { return }
-
-        let normalizedEmail = email.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !normalizedEmail.isEmpty, !password.isEmpty else { return }
-
-        isAuthenticating = true
-        authenticationErrorMessage = nil
-
-        do {
-            let session = try await client.auth.signIn(
-                email: normalizedEmail,
-                password: password
-            )
-            await apply(session: session)
-        } catch {
-            authenticationErrorMessage = readableAuthenticationMessage(from: error)
-        }
-
-        isAuthenticating = false
-    }
-
-    func signOut() async {
-        guard !isSigningOut else { return }
-
-        isSigningOut = true
-        authenticationErrorMessage = nil
-
-        do {
-            try await client.auth.signOut()
-        } catch {
-            authenticationErrorMessage = "Die Abmeldung konnte nicht vollstaendig bestaetigt werden. Lokal bist du abgemeldet."
-        }
-
-        clearSession()
-        isSigningOut = false
-    }
-
-    func clearAuthenticationError() {
-        authenticationErrorMessage = nil
-    }
-
-    private func apply(session: Session) async {
-        let loadedProfile = try? await fetchProfile(for: session.user.id)
-        apply(user: session.user, profile: loadedProfile)
-    }
-
-    private func apply(user: User, profile: JobBridgeUserProfile?) {
-        self.user = user
-        self.profile = profile
-        state = .signedIn
-    }
-
-    private func clearSession() {
-        user = nil
-        profile = nil
-        state = .signedOut
-    }
-
-    private func fetchProfile(for userID: UUID) async throws -> JobBridgeUserProfile {
-        struct ProfileRow: Decodable {
-            let id: UUID
-            let fullName: String?
-            let email: String?
-
-            enum CodingKeys: String, CodingKey {
-                case id
-                case fullName = "full_name"
-                case email
-            }
-        }
-
-        let response: PostgrestResponse<ProfileRow> = try await client
-            .from("profiles")
-            .select("id, full_name, email")
-            .eq("id", value: userID.uuidString)
-            .single()
-            .execute()
-
-        return JobBridgeUserProfile(
-            id: response.value.id,
-            fullName: response.value.fullName,
-            email: response.value.email
-        )
-    }
-
-    private var metadataDisplayName: String? {
+    var displayName: String? {
+        if let name = profile?.fullName?.nonEmptyName { return name }
         guard let user else { return nil }
-
-        return [
-            "full_name",
-            "name",
-            "display_name",
-            "first_name"
-        ]
-        .compactMap { user.userMetadata[$0]?.stringValue?.trimmedNonEmpty }
-        .first
+        return ["full_name", "name", "display_name", "first_name"]
+            .compactMap { user.userMetadata[$0]?.stringValue?.nonEmptyName }
+            .first
     }
 
-    private func readableAuthenticationMessage(from error: Error) -> String {
-        let rawMessage = String(describing: error).lowercased()
-
-        if rawMessage.contains("invalid login credentials") || rawMessage.contains("invalid credentials") {
-            return "E-Mail oder Passwort ist nicht korrekt."
+    var avatarURL: URL? {
+        let value = profile == nil ? user?.userMetadata["avatar_url"]?.stringValue : profile?.avatar
+        guard let address = value?.nonEmptyName else { return nil }
+        if address.hasPrefix("/"), !address.hasPrefix("//") {
+            return URL(string: address, relativeTo: URL(string: "https://app.workfa.re"))?.absoluteURL
         }
+        guard let url = URL(string: address), url.scheme?.lowercased() == "https", url.host != nil else { return nil }
+        return url
+    }
 
-        if rawMessage.contains("email not confirmed") || rawMessage.contains("email_not_confirmed") {
-            return "Bitte bestaetige zuerst deine E-Mail-Adresse."
+    func observeAuth() async {
+        for await _ in client.auth.authStateChanges {
+            guard !Task.isCancelled else { return }
+            // Events can queue during sign-out or a new sign-in. Read the current SDK session.
+            syncSession()
         }
+    }
 
-        if rawMessage.contains("network") || rawMessage.contains("timed out") || rawMessage.contains("offline") {
-            return "Die Verbindung zur JobBridge-Datenbank ist gerade nicht erreichbar."
+    private func syncSession() {
+        let session = client.auth.currentSession
+        let account = session.flatMap { $0.isExpired ? nil : $0.user }
+        if user?.id != account?.id {
+            profile = nil
+            profileUnavailable = false
         }
+        if user != account { user = account }
+    }
 
-        return "Die Anmeldung ist fehlgeschlagen. Pruefe deine Daten und versuche es erneut."
+    func signIn(email: String, password: String) async throws {
+        _ = try await client.auth.signIn(
+            email: email.trimmingCharacters(in: .whitespacesAndNewlines),
+            password: password
+        )
+        syncSession()
+    }
+
+    func signOut() async throws {
+        guard !isSigningOut else { return }
+        isSigningOut = true
+        defer {
+            syncSession()
+            isSigningOut = false
+        }
+        #if os(iOS)
+        await JobBridgeNotifications.shared.signOut()
+        await JobBridgeVoIP.current?.removeRegistration()
+        #endif
+        do {
+            try await client.auth.signOut(scope: .local)
+        } catch {
+            // The SDK clears this device's stored session before contacting the server.
+            if let current = client.auth.currentSession {
+                #if os(iOS)
+                await JobBridgeNotifications.shared.configure(for: current.user.id)
+                JobBridgeVoIP.current?.configure(for: current.user.id)
+                #endif
+                throw error
+            }
+        }
+    }
+
+    func loadProfile() async {
+        guard let id = user?.id else { return }
+        profileUnavailable = false
+        do {
+            let response: MemberProfile = try await client.from("profiles")
+                .select("fullName:full_name,avatar:avatar_url,marketID:market_id,accountType:account_type,city,lat,lng,bio,skills,interests,availability:availability_note")
+                .eq("id", value: id)
+                .single()
+                .execute().value
+            guard !Task.isCancelled, user?.id == id else { return }
+            profile = response
+        } catch {
+            guard !Task.isCancelled, user?.id == id else { return }
+            profileUnavailable = true
+        }
+    }
+
+    static func loginMessage(for error: Error) -> String {
+        if let auth = error as? AuthError {
+            switch auth.errorCode {
+            case .invalidCredentials: return "E-Mail-Adresse oder Passwort ist falsch."
+            case .emailNotConfirmed: return "Bestätige zuerst deine E-Mail-Adresse auf der Website."
+            case .overRequestRateLimit: return "Zu viele Versuche. Warte einen Moment und versuche es erneut."
+            case .userBanned: return "Dieses Konto ist gesperrt. Wende dich an den Support."
+            case .requestTimeout: return "Die Anmeldung hat zu lange gedauert. Versuche es erneut."
+            default: break
+            }
+        }
+        if error is URLError {
+            return "Die Verbindung ist unterbrochen. Prüfe deinen Internetzugang und versuche es erneut."
+        }
+        return "Die Anmeldung ist gerade nicht möglich. Versuche es erneut."
     }
 }
 
+nonisolated struct MemberProfile: Decodable, Hashable, Sendable {
+    let fullName: String?
+    let avatar: String?
+    let marketID: UUID?
+    let accountType: String?
+    let city: String?
+    let lat: Double?
+    let lng: Double?
+    var bio: String?
+    var skills: String?
+    var interests: String?
+    var availability: String?
+    var isProvider: Bool { accountType == "job_provider" }
+}
+
 private extension String {
-    var trimmedNonEmpty: String? {
-        let value = trimmingCharacters(in: .whitespacesAndNewlines)
-        return value.isEmpty ? nil : value
+    var nonEmptyName: String? {
+        let trimmed = trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? nil : trimmed
     }
 }
