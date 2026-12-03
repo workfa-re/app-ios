@@ -31,12 +31,14 @@ nonisolated struct ChatCall: Identifiable, Decodable, Equatable {
     private var supplemental = false
     private var closingRoomTask: Task<Void, Never>?
     private var customRing: UUID?
+    private var systemRing: UUID?
     private var inAppAudio = false
     @Published private(set) var speaker = false
     private var lastPeer = Date.distantPast
     private let client = JobBridgeSupabaseClient.shared
     private let device: UUID
     private var ticket = 0
+    private var refreshTask: Task<Void, Never>?
     private var mediaTask: Task<Void,Never>?
     private var mediaID: UUID?
     private var lastKeep = Date.distantPast
@@ -190,7 +192,7 @@ nonisolated struct ChatCall: Identifiable, Decodable, Equatable {
         audio?.stop(); audio=nil
         if inAppAudio { JobBridgeCallKit.shared.deactivateInAppAudio(); inAppAudio = false }
         #endif
-        customRing = nil; minimized = false; systemRinging = false
+        customRing = nil; systemRing = nil; minimized = false; systemRinging = false
         call=nil; connected=false; muted=false; speaker=false
     }
     func toggleMute() {
@@ -268,8 +270,22 @@ nonisolated struct ChatCall: Identifiable, Decodable, Equatable {
         await endFromSystem(); errorText = "Die Medienverbindung wurde unterbrochen."
     }
     private func refresh() async {
+        // A change can arrive after an in-flight request took its snapshot.
+        // All waiters share one follow-up read without delaying the first result.
+        if let running = refreshTask { await running.value }
+        guard !Task.isCancelled else { return }
+        if let followUp = refreshTask { await followUp.value; return }
+        let task = Task {
+            await fetchCurrentCall()
+            refreshTask = nil
+        }
+        refreshTask = task
+        await task.value
+    }
+
+    private func fetchCurrentCall() async {
         guard !detached else { return }
-        ticket += 1; let version=ticket
+        let version = ticket
         do {
             if let call, call.status == "active", Date.now.timeIntervalSince(lastKeep)>10 {
                 lastKeep = .now; try? await update(call,"keep")
@@ -299,20 +315,22 @@ nonisolated struct ChatCall: Identifiable, Decodable, Equatable {
                 }
                 return
             }
-            if call?.id != next.id { reset(); lastKeep = .now }
+            if call?.id != next.id {
+                if call != nil { reset() }
+                lastKeep = .now
+            }
             #if os(iOS)
             if next.incoming, next.status == "ringing", next.kind != nil {
-                if foreground, UIApplication.shared.applicationState == .active, !JobBridgeCallKit.shared.isReported(next.id) {
-                    let ringVersion = ticket
-                    let allowed: Bool? = try? await client.rpc("chat_rtc_foreground_ring", params: ["p_call": next.id, "p_device": device]).execute().value
-                    guard !Task.isCancelled, ringVersion == ticket, call == nil || call?.id == next.id else { return }
-                    if allowed == true && foreground && !JobBridgeCallKit.shared.isReported(next.id) {
-                        customRing = next.id; systemRinging = false
-                    } else { customRing = nil; systemRinging = true }
-                } else { customRing = nil; systemRinging = true }
+                let ringVersion = ticket
+                await reconcileIncomingRing(next)
+                guard ringVersion == ticket else { return }
             } else {
-                systemRinging = false
-                JobBridgeCallKit.shared.ring(nil)
+                systemRing = nil
+                customRing = nil
+                if systemRinging { systemRinging = false }
+                if next.kind != nil || !next.incoming || next.status != "ringing" {
+                    JobBridgeCallKit.shared.ring(nil)
+                }
             }
             #endif
             if call != next {
@@ -323,24 +341,14 @@ nonisolated struct ChatCall: Identifiable, Decodable, Equatable {
                 }
                 #if os(iOS)
                 if next.kind != nil {
-                    if next.status == "ringing", next.incoming {
-                        if customRing == next.id {
-                            if let file = Bundle.main.url(forResource: "ChatRing", withExtension: "wav") {
-                                JobBridgeCallKit.shared.ring(file)
-                            }
-                        } else {
-                        JobBridgeCallKit.shared.reportNewIncomingCall(id:next.id,name:next.partner_name,video:next.kind == "video") { [weak self] error in
-                            if error != nil { Task { @MainActor in if self?.call?.id == next.id { await self?.endFromSystem() } } }
-                        }
-                        }
-                    } else if next.status == "ringing" { JobBridgeCallKit.shared.outgoing(next) }
-                    JobBridgeCallKit.shared.syncPending()
+                    if next.status == "ringing", !next.incoming { JobBridgeCallKit.shared.outgoing(next) }
                 } else if next.incoming && next.status == "ringing", let file=Bundle.main.url(forResource:"ChatRing",withExtension:"wav") {
                     JobBridgeCallKit.shared.ring(file)
                 } else { JobBridgeCallKit.shared.ring(nil) }
                 #endif
             }
             #if os(iOS)
+            if next.kind != nil { JobBridgeCallKit.shared.syncPending() }
             if next.kind != nil && next.status == "active" {
                 if mediaID != next.id { beginMedia(next) }
                 rtc?.receive(next.remote_sdp)
@@ -357,14 +365,53 @@ nonisolated struct ChatCall: Identifiable, Decodable, Equatable {
         }
     }
     #if os(iOS)
-    func useSystemRinger(for id: UUID) {
-        guard call?.id == id || call == nil else { return }
-        customRing = nil; systemRinging = true; JobBridgeCallKit.shared.ring(nil)
+    private var canRingInApp: Bool { foreground && UIApplication.shared.applicationState == .active }
+
+    private func reconcileIncomingRing(_ incoming: ChatCall) async {
+        let kit = JobBridgeCallKit.shared
+        if systemRing == incoming.id { return }
+        if canRingInApp, !kit.isReported(incoming.id) {
+            let version = ticket
+            let allowed: Bool? = try? await client.rpc("chat_rtc_foreground_ring", params: [
+                "p_call": incoming.id, "p_device": device
+            ]).execute().value
+            guard version == ticket, systemRing != incoming.id else { return }
+            if canRingInApp, !kit.isReported(incoming.id),
+               allowed == true || (allowed == nil && customRing == incoming.id) {
+                customRing = incoming.id
+                if systemRinging { systemRinging = false }
+                kit.ring(Bundle.main.url(forResource: "ChatRing", withExtension: "wav"))
+                return
+            }
+        }
+        presentSystemRing(incoming)
     }
+
+    func useSystemRinger(for id: UUID) {
+        if let call {
+            guard call.id == id, call.incoming, call.status == "ringing" else { return }
+        }
+        customRing = nil; systemRing = id
+        if !systemRinging { systemRinging = true }
+        JobBridgeCallKit.shared.ring(nil)
+    }
+
+    private func presentSystemRing(_ incoming: ChatCall) {
+        useSystemRinger(for: incoming.id)
+        // A system filter (for example Focus) applies to this device only.
+        JobBridgeCallKit.shared.reportNewIncomingCall(id: incoming.id, name: incoming.partner_name,
+                                                     video: incoming.kind == "video") { _ in }
+    }
+
     func enterBackground() {
         guard let call, customRing == call.id, call.status == "ringing" else { return }
-        useSystemRinger(for: call.id)
-        JobBridgeCallKit.shared.reportNewIncomingCall(id: call.id, name: call.partner_name, video: call.kind == "video") { _ in }
+        presentSystemRing(call)
+    }
+
+    func systemRingerDidReset(for id: UUID) async {
+        guard call?.id == id, systemRing == id else { return }
+        systemRing = nil
+        await refresh()
     }
     #endif
 

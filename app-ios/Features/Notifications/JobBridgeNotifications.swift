@@ -142,14 +142,11 @@ final class JobBridgeNotifications: NSObject, ObservableObject, UNUserNotificati
         token = value
         guard let user = owner, user == authenticatedUser, enabled == true,
               hasPermission, registeredToken != value else { return }
-        guard let installation = PushInstallation.id else { registrationFailed(); return }
+        guard let installation = PushInstallation.id, let environment = ApplePushEnvironment.current?.rawValue else {
+            registrationFailed(); return
+        }
         registration?.cancel()
         registration = Task {
-            #if DEBUG
-            let environment = "sandbox"
-            #else
-            let environment = "production"
-            #endif
             var params = ["p_device": installation.uuidString, "p_owner": user.uuidString,
                           "p_token": value, "p_environment": environment]
             if let previous = PushInstallation.lastToken(environment: environment), previous != value {

@@ -10,6 +10,7 @@ import UIKit
     private let provider: CXProvider
     private let controller = CXCallController()
     private var reported = Set<UUID>()
+    private var reporting: [UUID: [(Error?) -> Void]] = [:]
     private var pending: [CXAction] = []
     private var monitors: [UUID: Task<Void,Never>] = [:]
     weak var center: ChatCallCenter?
@@ -60,15 +61,27 @@ import UIKit
     }
 
     func reportNewIncomingCall(id: UUID, name: String, video: Bool, completion: @escaping (Error?) -> Void) {
+        if reporting[id] != nil {
+            reporting[id]?.append(completion)
+            return
+        }
         guard reported.insert(id).inserted else { completion(nil); return }
+        reporting[id] = [completion]
+        center = ChatCallCenter.shared
         provider.reportNewIncomingCall(with: id, update: info(name, video: video)) { error in
             Task { @MainActor in
-                if error != nil { self.reported.remove(id) }
+                let callbacks = self.reporting.removeValue(forKey: id) ?? []
+                let duplicate = (error as? CXErrorCodeIncomingCallError)?.code == .callUUIDAlreadyExists
+                let failure = duplicate ? nil : error
+                if failure != nil { self.reported.remove(id) }
                 else if self.reported.contains(id) {
-                    self.center = ChatCallCenter.shared
                     self.monitors[id] = Task { await ChatCallCenter.shared.monitorIncoming(id) }
+                    self.syncPending()
+                } else {
+                    // The peer hung up while the system was still processing the report.
+                    self.provider.reportCall(with: id, endedAt: .now, reason: .remoteEnded)
                 }
-                completion(error)
+                for callback in callbacks { callback(failure) }
             }
         }
     }
@@ -95,6 +108,9 @@ import UIKit
     func connected(_ id: UUID) { provider.reportOutgoingCall(with: id, connectedAt: .now) }
     func ended(_ id: UUID) {
         monitors.removeValue(forKey:id)?.cancel()
+        let abandoned = pending.filter { ($0 as? CXCallAction)?.callUUID == id }
+        pending.removeAll { ($0 as? CXCallAction)?.callUUID == id }
+        for action in abandoned { action.fail() }
         guard reported.remove(id) != nil else { return }
         provider.reportCall(with: id, endedAt: .now, reason: .remoteEnded)
     }
@@ -147,7 +163,11 @@ import UIKit
     func providerDidReset(_ provider: CXProvider) {
         monitors.values.forEach { $0.cancel() }; monitors.removeAll()
         reported.removeAll(); pending.removeAll()
-        Task { await center?.endFromSystem() }
+        guard let call = center?.call else { return }
+        Task {
+            if call.incoming && call.status == "ringing" { await center?.systemRingerDidReset(for: call.id) }
+            else if center?.call?.id == call.id { await center?.endFromSystem() }
+        }
     }
 }
 

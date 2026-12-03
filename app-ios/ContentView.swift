@@ -29,13 +29,11 @@ struct ContentView: View {
             if !Task.isCancelled, pendingCallLink == meeting { pendingCallLink = nil }
         }
         .task(id: "\(session.userID?.uuidString ?? "")/\(scenePhase == .active)") {
+            JobBridgeVoIP.current?.refreshRegistration()
             if scenePhase == .active || session.userID == nil { await JobBridgeNotifications.shared.configure(for: session.userID) }
         }
         #endif
         .task(id: session.userID) {
-            #if os(iOS)
-            JobBridgeVoIP.current?.configure(for: session.userID)
-            #endif
             await session.loadProfile()
         }
     }

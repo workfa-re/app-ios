@@ -1,4 +1,5 @@
 #if os(iOS)
+import OSLog
 import PushKit
 import Supabase
 import UIKit
@@ -18,9 +19,12 @@ final class JobBridgeVoIP: NSObject, UIApplicationDelegate, PKPushRegistryDelega
     private var registry: PKPushRegistry?
     private var owner: UUID?
     private var registeredToken: String?
+    private var registeredAt = Date.distantPast
+    private var registeringToken: String?
     private var deviceToken: String?
     private var registration: Task<Void, Never>?
     private let client = JobBridgeSupabaseClient.shared
+    private let deliveryLog = Logger(subsystem: "me.rezan.jobbridge", category: "CallDelivery")
 
     func application(_ application: UIApplication, didFinishLaunchingWithOptions options: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
         Self.current = self
@@ -28,7 +32,7 @@ final class JobBridgeVoIP: NSObject, UIApplicationDelegate, PKPushRegistryDelega
         let registry = PKPushRegistry(queue: .main)
         registry.delegate = self
         self.registry = registry
-        configure(for: client.auth.currentSession?.user.id)
+        refreshRegistration()
         return true
     }
 
@@ -40,9 +44,15 @@ final class JobBridgeVoIP: NSObject, UIApplicationDelegate, PKPushRegistryDelega
         JobBridgeNotifications.shared.registrationFailed()
     }
 
+    func refreshRegistration() {
+        // A cached session can refresh its access token while the phone is locked.
+        configure(for: client.auth.currentSession?.user.id)
+    }
+
     func configure(for user: UUID?) {
         if owner != user {
             registration?.cancel()
+            registeringToken = nil
             registeredToken = nil
             owner = user
         }
@@ -53,6 +63,7 @@ final class JobBridgeVoIP: NSObject, UIApplicationDelegate, PKPushRegistryDelega
 
     func removeRegistration() async {
         registration?.cancel()
+        registeringToken = nil
         owner = nil
         registeredToken = nil
         registry?.desiredPushTypes = []
@@ -68,6 +79,7 @@ final class JobBridgeVoIP: NSObject, UIApplicationDelegate, PKPushRegistryDelega
     func pushRegistry(_ registry: PKPushRegistry, didInvalidatePushTokenFor type: PKPushType) {
         guard type == .voIP else { return }
         registration?.cancel()
+        registeringToken = nil
         deviceToken = nil
         registeredToken = nil
         if owner != nil {
@@ -83,8 +95,15 @@ final class JobBridgeVoIP: NSObject, UIApplicationDelegate, PKPushRegistryDelega
         let forSession = recipient != nil && recipient == client.auth.currentSession?.user.id && id != nil
         let reportedID = id ?? UUID()
         let name = forSession ? (data["name"] as? String ?? "JobBridge") : "JobBridge"
+        let background = UIApplication.shared.applicationState == .background
+        deliveryLog.info("Incoming VoIP push. Background: \(background, privacy: .public), account matched: \(forSession, privacy: .public)")
         if forSession { ChatCallCenter.shared.useSystemRinger(for: reportedID) }
-        JobBridgeCallKit.shared.reportNewIncomingCall(id: reportedID, name: name, video: data["kind"] as? String == "video") { _ in
+        JobBridgeCallKit.shared.reportNewIncomingCall(id: reportedID, name: name, video: data["kind"] as? String == "video") { [deliveryLog] error in
+            if let error {
+                deliveryLog.error("CallKit rejected incoming push. Code: \((error as NSError).code, privacy: .public)")
+            } else {
+                deliveryLog.info("CallKit accepted incoming push.")
+            }
             if !forSession { JobBridgeCallKit.shared.ended(reportedID) }
             completion()
         }
@@ -93,25 +112,29 @@ final class JobBridgeVoIP: NSObject, UIApplicationDelegate, PKPushRegistryDelega
     private static func hex(_ token: Data) -> String { token.map { String(format: "%02x", $0) }.joined() }
 
     private func registerToken() {
-        guard let owner, owner == client.auth.currentSession?.user.id, let deviceToken, deviceToken != registeredToken else { return }
+        guard let owner, owner == client.auth.currentSession?.user.id, let deviceToken,
+              let environment = ApplePushEnvironment.current?.rawValue,
+              deviceToken != registeringToken,
+              deviceToken != registeredToken || Date.now.timeIntervalSince(registeredAt) >= 86400 else { return }
         registration?.cancel()
+        registeringToken = deviceToken
         registration = Task {
-            #if DEBUG
-            let environment = "sandbox"
-            #else
-            let environment = "production"
-            #endif
-            for delay in [0, 3, 15, 60] {
-                if delay > 0 { try? await Task.sleep(for: .seconds(delay)) }
-                guard !Task.isCancelled, self.owner == owner, self.deviceToken == deviceToken else { return }
+            var retryDelay = 3
+            while !Task.isCancelled, self.owner == owner, self.deviceToken == deviceToken {
                 do {
                     try await client.rpc("chat_voip_register", params: [
                         "p_device": Self.installationID.uuidString, "p_token": deviceToken, "p_environment": environment,
                         "p_owner": owner.uuidString
                     ]).execute()
-                    if self.owner == owner, !Task.isCancelled { registeredToken = deviceToken }
+                    guard !Task.isCancelled, self.owner == owner, self.deviceToken == deviceToken else { return }
+                    registeredToken = deviceToken
+                    registeringToken = nil
+                    registeredAt = .now
                     return
-                } catch { continue }
+                } catch {
+                    do { try await Task.sleep(for: .seconds(retryDelay)) } catch { return }
+                    retryDelay = min(retryDelay * 3, 300)
+                }
             }
         }
     }

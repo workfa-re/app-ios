@@ -120,7 +120,7 @@ private struct ChatCallOverlay: View {
     }
 
     private func controls<Content: View>(camera: Bool?, cameraReady: Bool = true, onCam: @escaping () -> Void,
-                                         flip: (() -> Void)?, @ViewBuilder more: () -> Content) -> some View {
+                                         flip: (() -> Void)?, @ViewBuilder more: @escaping () -> Content) -> some View {
         HStack(spacing: 8) {
             CallAction(title: "Mikrofon", symbol: center.muted ? "mic.slash.fill" : "mic.fill",
                        active: center.muted) { center.toggleMute() }
@@ -135,13 +135,13 @@ private struct ChatCallOverlay: View {
                     center.toggleSpeaker()
                 }.accessibilityLabel("Lautsprecher").accessibilityValue(center.speaker ? "Ein" : "Aus")
             } else {
-                Menu {
+                CallActionMenu {
                     Toggle(isOn: Binding(get: { center.speaker }, set: { _ in center.toggleSpeaker() })) {
                         Label("Lautsprecher", systemImage: "speaker.wave.2")
                     }
                     if let flip { Button("Kamera drehen", systemImage: "camera.rotate") { flip() } }
                     more()
-                } label: { CallGlyph(title: "Mehr", symbol: "ellipsis") }.buttonStyle(.plain)
+                }
             }
             CallAction(title: "Auflegen", symbol: "phone.down.fill", color: .red) { Task { await center.end() } }
         }.frame(maxWidth: 350)
@@ -162,34 +162,6 @@ private struct RoomConnectionLabel: View {
     @ObservedObject var room: Room
     var body: some View {
         Text(room.connectionState == .connected ? "Warten auf weitere Teilnehmer …" : "Verbindung wird aufgebaut …")
-    }
-}
-
-private struct CallGlyph: View {
-    let title: String
-    let symbol: String
-    var active = false
-    var color: Color?
-    var body: some View {
-        VStack(spacing: 6) {
-            Image(systemName: symbol).font(.system(size: 20, weight: .semibold))
-                .foregroundStyle(active && color == nil ? .black : .white)
-                .frame(width: 52, height: 52)
-                .background { if let color { Circle().fill(color) } else if active { Circle().fill(.white) } }
-                .glassEffect(.regular.interactive(), in: .circle)
-            Text(verbatim: title).font(.caption.weight(.medium)).lineLimit(1).minimumScaleFactor(0.85)
-        }.frame(maxWidth: 84).contentShape(.rect).accessibilityElement(children: .combine)
-    }
-}
-
-private struct CallAction: View {
-    let title: String
-    let symbol: String
-    var active = false
-    var color: Color?
-    let action: () -> Void
-    var body: some View {
-        Button(action: action) { CallGlyph(title: title, symbol: symbol, active: active, color: color) }.buttonStyle(.plain)
     }
 }
 
