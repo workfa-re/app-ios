@@ -44,7 +44,7 @@ struct JobApplicationService {
     }
 
     static func payoutURL(jobID: UUID) -> URL {
-        var url = URLComponents(string: "https://app.workfa.re/app-home/settings/payments")!
+        var url = URLComponents(url: JobBridgeWeb.payments, resolvingAgainstBaseURL: false)!
         url.queryItems = [URLQueryItem(name: "returnTo", value: "/app-home/jobs?job=" + jobID.uuidString.lowercased())]
         return url.url!
     }

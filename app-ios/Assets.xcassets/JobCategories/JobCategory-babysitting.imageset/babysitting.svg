@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 96" fill="none" stroke="#211d1c" stroke-width="3" stroke-linecap="round">
+  <title>Ente zum Nachziehen</title>
+  <path d="M8 32q-3 35 33 33"/>
+  <path fill="#211d1c" stroke="none" d="m36 24-16 7q-2 6 17 7Z"/>
+  <path fill="#073aca" stroke="none" d="M38 43c-17-13-7-34 9-34 16 0 21 16 14 29 18-3 26 14 45 0 4 24-13 35-39 36-32 1-48-13-29-31Z"/>
+  <path fill="white" stroke="none" d="M38 24c0-7 11-8 10-1 0 6-10 6-10 1Z"/>
+  <path d="M40 23v.4M56 50q11 17 29 .5" stroke-width="2.8"/>
+  <path fill="white" d="M53 76c0 12-19 13-19 1 0-13 19-14 19-1Zm40 0c-1 12-19 12-19 0s19-13 19 0Z"/>
+  <path d="M43 76h1m39 0h1"/>
+</svg>

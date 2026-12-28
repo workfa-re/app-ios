@@ -90,7 +90,7 @@ enum ChatActivityService {
 
     nonisolated static func avatar(_ value: String?) -> URL? {
         guard let value, !value.isEmpty, !value.hasPrefix("//"),
-              let url = URL(string: value, relativeTo: URL(string: "https://app.workfa.re/"))?.absoluteURL,
+              let url = URL(string: value, relativeTo: JobBridgeWeb.app)?.absoluteURL,
               url.scheme == "https", url.host != nil, url.user == nil, url.password == nil else { return nil }
         return url
     }

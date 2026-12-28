@@ -1,75 +1,54 @@
 import SwiftUI
 
 struct LoginView: View {
-    private enum Field: String {
-        case email = "login.email"
-        case password = "login.password"
-
-        var title: LocalizedStringKey {
-            switch self {
-            case .email: "E-Mail-Adresse"
-            case .password: "Passwort"
-            }
-        }
-    }
-
+    private enum Field { case email, password }
+    var onUseAnotherAccount: (() -> Void)?
     @EnvironmentObject private var session: JobBridgeSessionStore
-    @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.dynamicTypeSize) private var type
     @Environment(\.colorSchemeContrast) private var contrast
     @FocusState private var focused: Field?
     @State private var email = ""
     @State private var password = ""
-    @State private var revealPassword = false
     @State private var submitting = false
     @State private var errorMessage: String?
 
     private var trimmedEmail: String { email.trimmingCharacters(in: .whitespacesAndNewlines) }
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 0) {
-                JobBridgePageTitle(title: "Willkommen zurück")
-
-                VStack(alignment: .leading, spacing: 14) {
-                    emailField
-                    passwordField
+        VStack(spacing: 0) {
+            EntryHeader(login: true).padding(.top, onUseAnotherAccount == nil ? 14 : 0)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 22) {
+                    if onUseAnotherAccount == nil {
+                        EntryTitle(line: "Willkommen", accent: "zurück.", size: 37)
+                    } else {
+                        Text("Erneut einloggen")
+                            .font(EntryStyle.font(32, .bold, relativeTo: .largeTitle))
+                            .accessibilityAddTraits(.isHeader)
+                        Text("Deine Sitzung ist abgelaufen. Melde dich an, um fortzufahren.")
+                            .foregroundStyle(.secondary)
+                    }
+                    credentials
+                    if let errorMessage {
+                        Text(errorMessage)
+                            .font(EntryStyle.font(15))
+                            .foregroundStyle(.red)
+                            .accessibilityIdentifier("login.error")
+                    }
                 }
-                .padding(.top, 24)
-                .disabled(submitting)
-
-                if let errorMessage {
-                    Text(errorMessage)
-                        .font(JobBridgeTypography.detail)
-                        .foregroundStyle(.red)
-                        .padding(.top, 10)
-                        .accessibilityIdentifier("login.error")
-                }
-
-                Link(destination: JobBridgeWeb.passwordRecovery) {
-                    Text("Passwort vergessen?")
-                        .font(JobBridgeTypography.detail)
-                        .multilineTextAlignment(.leading)
-                        .frame(minHeight: 44, alignment: .leading)
-                        .contentShape(.rect)
-                }
-                .buttonStyle(.plain)
-                .foregroundStyle(JobBridgeTheme.accent)
-                .padding(.top, 4)
-                .disabled(submitting)
-                .accessibilityHint("Öffnet die Passwort-Wiederherstellung im Browser.")
-
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.top, 22)
+                .padding(.bottom, 12)
             }
-            .frame(maxWidth: JobBridgeTheme.columnWidth, alignment: .leading)
-            .padding(.horizontal, JobBridgeTheme.pageInset)
-            .padding(.top, 18)
-            .padding(.bottom, 24)
-            .frame(maxWidth: .infinity)
+            .scrollBounceBehavior(.basedOnSize)
+            .scrollDismissesKeyboard(.interactively)
+            actions
         }
-        .scrollBounceBehavior(.basedOnSize)
-        .scrollDismissesKeyboard(.interactively)
-        .jobBridgeBottomBar { submitButton }
-        .background(JobBridgeTheme.canvas.ignoresSafeArea())
-        .jobBridgeNavigationTitle("Einloggen")
+        .padding(.horizontal, 22)
+        .frame(maxWidth: 536)
+        .entryScreen()
+        .tint(JobBridgeTheme.accent)
+        .interactiveDismissDisabled(submitting)
         .onChange(of: email) { errorMessage = nil }
         .onChange(of: password) { errorMessage = nil }
         .onChange(of: errorMessage) { _, message in
@@ -87,135 +66,88 @@ struct LoginView: View {
         }
     }
 
-    private var emailField: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            fieldLabel(.email)
-            input(.email) {
-                TextField("", text: $email)
-                    .textContentType(.username)
-                    #if os(iOS) || os(visionOS)
-                    .keyboardType(.emailAddress)
-                    #endif
-                    .submitLabel(.next)
-                    .onSubmit { focused = .password }
-            }
-        }
-    }
-
-    private var passwordField: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            if typeSize >= .accessibility2 {
-                fieldLabel(.password)
-                passwordVisibilityButton
-            } else {
-                HStack(alignment: .firstTextBaseline) {
-                    fieldLabel(.password)
-                    Spacer(minLength: 12)
-                    passwordVisibilityButton
-                }
-            }
-            input(.password) {
+    private var credentials: some View {
+        VStack(spacing: 0) {
+            TextField("E-Mail-Adresse", text: $email,
+                      prompt: Text("E-Mail-Adresse").foregroundStyle(EntryStyle.hint))
+                .textContentType(.username)
                 #if os(iOS) || os(visionOS)
-                LoginPasswordField(text: $password, isRevealed: revealPassword,
-                                   wantsFocus: focused == .password, focusChanged: { editing in
-                    if editing {
-                        focused = .password
-                    } else if focused == .password {
-                        focused = nil
-                    }
-                }, onSubmit: submit)
-                .privacySensitive()
-                #else
-                Group {
-                    if revealPassword {
-                        TextField("", text: $password)
-                    } else {
-                        SecureField("", text: $password)
-                    }
-                }
+                .keyboardType(.emailAddress)
+                #endif
+                .submitLabel(.next)
+                .focused($focused, equals: .email)
+                .onSubmit { focused = .password }
+                .accessibilityIdentifier("login.email")
+                .padding(.vertical, 16)
+                .frame(minHeight: 60)
+            Divider()
+            SecureField("Passwort", text: $password,
+                        prompt: Text("Passwort").foregroundStyle(EntryStyle.hint))
                 .textContentType(.password)
                 .submitLabel(.go)
+                .focused($focused, equals: .password)
                 .onSubmit(submit)
                 .privacySensitive()
-                #endif
+                .accessibilityIdentifier("login.password")
+                .padding(.vertical, 16)
+                .frame(minHeight: 60)
+        }
+        .textFieldStyle(.plain)
+        .autocorrectionDisabled()
+        #if os(iOS) || os(visionOS)
+        .textInputAutocapitalization(.never)
+        #endif
+        .font(EntryStyle.font(17))
+        .padding(.horizontal, 18)
+        .background(Color.primary.opacity(0.055), in: .rect(cornerRadius: 20))
+        .overlay {
+            if contrast == .increased {
+                RoundedRectangle(cornerRadius: 20).strokeBorder(Color.primary.opacity(0.7)).allowsHitTesting(false)
             }
         }
+        .disabled(submitting)
     }
 
-    private var passwordVisibilityButton: some View {
-        Button {
-            revealPassword.toggle()
-        } label: {
-            Text(revealPassword ? "Verbergen" : "Zeigen")
-                .font(JobBridgeTypography.detail)
-                .frame(minWidth: 44, minHeight: 44, alignment: .trailing)
-                .contentShape(.rect)
+    private var actions: some View {
+        VStack(spacing: 7) {
+            Button(action: submit) {
+                EntryButtonLabel(title: "Einloggen", loading: submitting)
+            }
+            .entryPrimary()
+            .accessibilityLabel(submitting ? "Anmeldung läuft" : "Einloggen")
+            .accessibilityIdentifier("login.submit")
+
+            if let onUseAnotherAccount {
+                Button("Anderes Konto verwenden", action: onUseAnotherAccount).entryLink()
+            } else {
+                EntryWebLink(destination: JobBridgeWeb.registration) {
+                    HStack(spacing: 6) {
+                        if !type.isAccessibilitySize {
+                            Text("Noch kein Konto?").foregroundStyle(.secondary)
+                        }
+                        Text("Konto erstellen").foregroundStyle(JobBridgeTheme.accent)
+                    }
+                    .font(EntryStyle.font(15, .medium, relativeTo: .subheadline))
+                    .frame(maxWidth: .infinity, minHeight: 44).contentShape(.rect)
+                }.buttonStyle(.plain)
+            }
         }
-        .buttonStyle(.borderless)
-        .tint(JobBridgeTheme.accent)
-        .accessibilityLabel(revealPassword ? "Passwort verbergen" : "Passwort anzeigen")
-    }
-
-    private func fieldLabel(_ field: Field) -> some View {
-        Text(field.title)
-            .font(JobBridgeTypography.label)
-            .fixedSize(horizontal: false, vertical: true)
-            .onTapGesture { focused = field }
-            .accessibilityHidden(true)
-    }
-
-    private func input<Content: View>(_ field: Field, @ViewBuilder content: () -> Content) -> some View {
-        let shape = RoundedRectangle(cornerRadius: 13, style: .continuous)
-        let outline = Color.primary.opacity(contrast == .increased ? 0.70 : 0.42)
-        return content()
-            .textFieldStyle(.plain)
-            .font(JobBridgeTypography.body)
-            .autocorrectionDisabled()
-            #if os(iOS) || os(visionOS)
-            .textInputAutocapitalization(.never)
-            #endif
-            .focused($focused, equals: field)
-            .accessibilityLabel(field.title)
-            .accessibilityIdentifier(field.rawValue)
-            .padding(.horizontal, 15)
-            .padding(.vertical, 8)
-            .frame(maxWidth: .infinity, minHeight: 52, alignment: .leading)
-            .background {
-                shape.fill(JobBridgeTheme.fieldSurface)
-                    .contentShape(shape)
-                    .onTapGesture { focused = field }
-                    .accessibilityHidden(true)
-            }
-            .overlay {
-                shape.strokeBorder(focused == field ? JobBridgeTheme.accent : outline,
-                                   lineWidth: focused == field ? 2 : 1)
-                    .allowsHitTesting(false)
-            }
-    }
-
-    private var submitButton: some View {
-        Button(action: submit) {
-            Group {
-                if submitting {
-                    ProgressView().controlSize(.small)
-                } else {
-                    JobBridgeButtonLabel(title: "Einloggen")
-                }
-            }
-            .frame(maxWidth: .infinity, minHeight: 27)
-        }
-        .jobBridgePrimaryAction()
-        .disabled(submitting || trimmedEmail.isEmpty || password.isEmpty)
-        .accessibilityLabel(submitting ? "Anmeldung läuft" : "Einloggen")
-        .accessibilityIdentifier("login.submit")
+        .padding(.top, 8)
+        .padding(.bottom, 8)
+        .disabled(submitting)
     }
 
     private func submit() {
-        guard !submitting, !trimmedEmail.isEmpty, !password.isEmpty else { return }
+        guard !submitting else { return }
         let parts = trimmedEmail.split(separator: "@", omittingEmptySubsequences: false)
         guard parts.count == 2, parts.allSatisfy({ !$0.isEmpty }), !trimmedEmail.contains(where: \.isWhitespace) else {
             errorMessage = "Gib eine vollständige E-Mail-Adresse ein."
             focused = .email
+            return
+        }
+        guard !password.isEmpty else {
+            errorMessage = "Gib dein Passwort ein."
+            focused = .password
             return
         }
         errorMessage = nil

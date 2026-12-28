@@ -1,9 +1,17 @@
 import SwiftUI
 
+extension JobBridgeSessionStore {
+    var payIdentity: PayIdentity? {
+        guard let owner = userID, let profile else { return nil }
+        return PayIdentity(owner: owner, role: profile.accountType ?? "")
+    }
+}
+
 enum MemberDestination: Hashable {
     case job(MemberJob)
     case provider(JobCreator)
     case pay
+    case payment(UUID)
     case chat(MemberConversation)
     case archive
 }
@@ -17,6 +25,7 @@ struct HomeView: View {
     @EnvironmentObject private var session: JobBridgeSessionStore
     @Environment(\.scenePhase) private var scenePhase
     @StateObject private var calls = ChatCallCenter.shared
+    @StateObject private var pay = PayOverviewStore(fetch: JobBridgePayData.overview)
     @State private var selectedTab: MemberTab = .jobs
     @State private var avatar: ProfileAvatarImages?
     @State private var inboxRevision = 0
@@ -51,7 +60,8 @@ struct HomeView: View {
                 }
             }
         case let .provider(creator): JobProviderProfileView(creator: creator)
-        case .pay: WorkfarePayView().jobBridgeNavigationTitle("JobBridge Pay")
+        case .pay: JobBridgePayView()
+        case .payment(let id): PayPaymentDetail(paymentID: id) { push(.chat($0)) }
         case let .chat(chat):
             ConversationView(conversation: chat, userID: userID) { inboxRevision += 1 }
                 .id(chat.id)
@@ -63,6 +73,13 @@ struct HomeView: View {
     var body: some View {
         navigation
         .environmentObject(calls)
+        .environmentObject(pay)
+        .task(id: session.payIdentity) { await pay.bind(session.payIdentity) }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active, session.payIdentity != nil {
+                Task { await pay.refresh() }
+            }
+        }
         .task(id: scenePhase == .background && calls.call?.status != "active") {
             if scenePhase != .background || calls.call?.status == "active" { await calls.watch(userID) }
         }
@@ -163,23 +180,23 @@ struct HomeView: View {
         TabView(selection: $selectedTab) {
             Tab(value: MemberTab.jobs) {
                 JobsView(userID: userID, revision: jobRevision, navigate: push)
-            } label: { tabLabel("Jobs finden", for: .jobs, symbol: "briefcase") }
+            } label: { tabLabel(session.profile?.isProvider == true ? "Meine Jobs" : "Jobs finden", for: .jobs, symbol: "square.grid.2x2") }
             .accessibilityIdentifier("tab.jobs")
 
             Tab(value: MemberTab.messages) {
                 InboxView(userID: userID, inboxRevision: inboxRevision, navigate: push)
-            } label: { tabLabel("Chats", for: .messages, symbol: "bubble.left") }
+            } label: { tabLabel("Chats", for: .messages, symbol: "bubble.left.and.bubble.right") }
             .accessibilityIdentifier("tab.messages")
 
             Tab(value: MemberTab.settings) {
                 MemberSettingsView().jobBridgeFeedHeader("Mehr") { EmptyView() }
-            } label: { tabLabel("Mehr", for: .settings, symbol: "ellipsis.circle") }
+            } label: { tabLabel("Mehr", for: .settings, symbol: "ellipsis") }
             .accessibilityIdentifier("tab.settings")
 
             Tab(value: MemberTab.profile, role: profileRole) {
                 MemberProfileView(photo: currentAvatar?.photo)
                     .jobBridgeFeedHeader("Mein Profil") { EmptyView() }
-            } label: { tabLabel("Profil", for: .profile, symbol: "person", photo: currentAvatar?.tabIcon) }
+            } label: { tabLabel("Profil", for: .profile, symbol: "person.crop.circle", photo: currentAvatar?.tabIcon) }
             .accessibilityLabel("Mein Profil")
             .accessibilityIdentifier("tab.profile")
         }
@@ -190,9 +207,7 @@ struct HomeView: View {
     }
 
     private func tabLabel(_ title: LocalizedStringKey, for tab: MemberTab, symbol: String, photo: Image? = nil) -> some View {
-        Label {
-            Text(title)
-        } icon: {
+        Group {
             if let photo {
                 photo.renderingMode(.original)
             } else {
@@ -200,6 +215,8 @@ struct HomeView: View {
                     .environment(\.symbolVariants, selectedTab == tab ? .fill : .none)
             }
         }
+        .accessibilityLabel(Text(title))
+        .help(Text(title))
     }
 }
 
@@ -207,9 +224,7 @@ private struct MemberSettingsView: View {
     var body: some View {
         Form {
             Section {
-                NavigationLink {
-                    WorkfarePayView().jobBridgeNavigationTitle("JobBridge Pay")
-                } label: {
+                NavigationLink(value: MemberDestination.pay) {
                     Label("JobBridge Pay", systemImage: "creditcard")
                 }
                 .accessibilityIdentifier("settings.pay")

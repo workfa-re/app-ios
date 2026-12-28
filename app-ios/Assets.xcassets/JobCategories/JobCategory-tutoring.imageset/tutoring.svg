@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 96" fill="none" stroke="#211d1c" stroke-width="2.9" stroke-linecap="round" stroke-linejoin="round">
+  <title>Aufgeschlagenes Buch</title>
+  <path fill="#073aca" stroke="none" d="M3 27q30-8 53 5 26-18 54-13l7 54q-27-1-52 13-26-8-56-2z"/>
+  <path fill="white" d="M9 17q24-6 47 7 19-15 46-13l7 51Q84 61 64 76q-20-11-48-5zM56 25l8 49"/>
+  <path fill="#073aca" stroke="none" d="M75 14q4-2 12-3l4 27-7-4-6 6Z"/>
+  <path d="M24 33q11-2 21 2m-19 9q8-2 17 0" stroke-width="2.2"/>
+</svg>

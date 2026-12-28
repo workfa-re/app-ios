@@ -18,9 +18,9 @@ struct JobPhotoView: View {
         VStack(spacing: 0) {
             if let url = imageURL, displayedURL == url, let photo {
                 if layout == .card {
-                    thumbnail(photo, ratio: 96.0 / 82.0)
-                        .frame(width: 96, height: 82)
-                        .padding(.leading, 12)
+                    thumbnail(photo, ratio: 1)
+                        .frame(width: 55, height: 55)
+                        .overlay { RoundedRectangle(cornerRadius: 12).strokeBorder(.black.opacity(0.09), lineWidth: 0.5) }
                         .accessibilityHidden(true)
                 } else {
                     Button { showingPhoto = true } label: {
@@ -111,7 +111,7 @@ private actor JobPhotoStore {
     private init() { cache.totalCostLimit = 32 * 1024 * 1024 }
 
     func image(at url: URL) async throws -> CGImage {
-        if url.host?.lowercased() == "app.workfa.re", url.path.hasPrefix("/api/jobs/photos/") {
+        if JobBridgeWeb.isAppURL(url), url.path.hasPrefix("/api/jobs/photos/") {
             guard let id = UUID(uuidString: url.lastPathComponent), let owner = JobBridgeSupabaseClient.shared.auth.currentSession?.user.id
             else { throw URLError(.userAuthenticationRequired) }
             let encoded: String? = try await JobBridgeSupabaseClient.shared.rpc("read_job_photo", params: ["p_photo": id]).execute().value

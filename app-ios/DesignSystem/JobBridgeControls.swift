@@ -46,11 +46,3 @@ extension View {
             .controlSize(.large)
     }
 }
-
-enum JobBridgeWeb {
-    static let website = URL(string: "https://workfa.re")!
-    static let registration = URL(string: "https://app.workfa.re/?authMode=signup")!
-    static let passwordRecovery = URL(string: "https://app.workfa.re/auth/forgot-password")!
-    static let help = URL(string: "https://workfa.re/kontakt")!
-    static let privacy = URL(string: "https://app.workfa.re/legal/datenschutz")!
-}

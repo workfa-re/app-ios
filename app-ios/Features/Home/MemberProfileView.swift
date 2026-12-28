@@ -403,7 +403,7 @@ struct MemberFamilyView: View {
                 } else { ProgressView() }
             }
             Section {
-                Link("Familienbereich auf der Website öffnen", destination: URL(string: "https://app.workfa.re/guardian/access")!)
+                Link("Familienbereich auf der Website öffnen", destination: JobBridgeWeb.guardian)
             }
         }
         .navigationTitle("Familie")

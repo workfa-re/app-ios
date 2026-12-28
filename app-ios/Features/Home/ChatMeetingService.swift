@@ -11,7 +11,7 @@ nonisolated struct CallMeeting: Decodable {
         let name: String
     }
     var url: URL {
-        URL(string: "https://app.workfa.re/app-home/meeting/" + meetingId.uuidString.lowercased())!
+        JobBridgeWeb.app.appending(path: "app-home/meeting/" + meetingId.uuidString.lowercased())
     }
 }
 
@@ -40,7 +40,7 @@ enum ChatMeetingService {
         body["meetingId"] = meeting?.uuidString
         body["deviceId"] = device?.uuidString
         body["contactId"] = contact?.uuidString
-        var request = URLRequest(url: URL(string: "https://app.workfa.re/api/chat/meetings")!)
+        var request = URLRequest(url: JobBridgeWeb.app.appending(path: "api/chat/meetings"))
         request.httpMethod = "POST"
         request.timeoutInterval = 10
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")

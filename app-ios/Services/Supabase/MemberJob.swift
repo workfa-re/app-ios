@@ -27,7 +27,7 @@ nonisolated struct JobCreator: Decodable, Hashable {
 
     var photoURL: URL? {
         guard let avatar_url, !avatar_url.isEmpty, !avatar_url.hasPrefix("//"),
-              let url = URL(string: avatar_url, relativeTo: URL(string: "https://app.workfa.re"))?.absoluteURL,
+              let url = URL(string: avatar_url, relativeTo: JobBridgeWeb.app)?.absoluteURL,
               url.scheme?.lowercased() == "https", url.host != nil else { return nil }
         return url
     }
@@ -66,7 +66,7 @@ nonisolated struct MemberJob: Decodable, Identifiable, Hashable {
     var photo_ids: [UUID]?
 
     var photoURLs: [URL] {
-        let base = URL(string: "https://app.workfa.re/api/jobs/photos/")!
+        let base = JobBridgeWeb.app.appending(path: "api/jobs/photos/")
         let gallery = (photo_ids ?? []).prefix(3).map { base.appendingPathComponent($0.uuidString.lowercased()) }
         if !gallery.isEmpty { return gallery }
         return legacyPhotoURL.map { [$0] } ?? []
@@ -77,7 +77,7 @@ nonisolated struct MemberJob: Decodable, Identifiable, Hashable {
     private var legacyPhotoURL: URL? {
         guard let source = preview_image_url?.trimmingCharacters(in: .whitespacesAndNewlines),
               !source.isEmpty, !source.hasPrefix("//"),
-              let url = URL(string: source, relativeTo: URL(string: "https://app.workfa.re/"))?.absoluteURL,
+              let url = URL(string: source, relativeTo: JobBridgeWeb.app)?.absoluteURL,
               url.scheme?.lowercased() == "https", url.host != nil,
               url.user == nil, url.password == nil else { return nil }
         return url
@@ -153,17 +153,7 @@ nonisolated struct MemberJob: Decodable, Identifiable, Hashable {
         }
     }
 
-    var artwork: (label: String, symbol: String) {
-        switch category {
-        case "garden": ("Gartenarbeit", "leaf")
-        case "household": ("Haushaltshilfe", "sparkles")
-        case "babysitting": ("Babysitting", "figure.and.child.holdinghands")
-        case "tutoring": ("Nachhilfe", "book")
-        case "it_help": ("IT-Hilfe", "laptopcomputer.and.iphone")
-        case "moving": ("Umzug & Tragen", "shippingbox")
-        case "pets": ("Haustierbetreuung", "pawprint")
-        case "shopping": ("Einkaufshilfe", "basket")
-        default: ("Sonstiges", "briefcase")
-        }
+    var jobCategory: JobCategory {
+        category.flatMap(JobCategory.init(rawValue:)) ?? .other
     }
 }

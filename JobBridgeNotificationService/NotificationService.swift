@@ -79,7 +79,7 @@ final class NotificationService: UNNotificationServiceExtension, @unchecked Send
 
     private static func portrait(_ id: UUID) async -> INImage? {
         // The payload can name only a first-party opaque asset. Redirects and credentials are disabled.
-        let url = URL(string: "https://app.workfa.re/api/profile/avatar/")!.appendingPathComponent(id.uuidString.lowercased() + ".jpg")
+        let url = URL(string: "https://my.jobbridge.app/api/profile/avatar/")!.appendingPathComponent(id.uuidString.lowercased() + ".jpg")
         let config = URLSessionConfiguration.ephemeral
         config.timeoutIntervalForRequest = 2
         config.timeoutIntervalForResource = 3

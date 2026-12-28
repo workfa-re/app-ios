@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 96" fill="none" stroke="#211d1c" stroke-width="3" stroke-linecap="round" stroke-linejoin="round">
+  <title>Einkaufstasche mit Baguette</title>
+  <path fill="white" d="M52 50C41 14 29 3 21 9c-9 6 3 27 13 45Z"/>
+  <path d="m21 23 7-4m-2 15 9-6M52 40c-3-9 7-19 18-12 11-7 24 3 16 15M69 28q2-9-1-15"/>
+  <path fill="#211d1c" stroke="none" d="M70 24q2-15 20-15-3 14-20 15"/>
+  <path fill="#073aca" stroke="none" d="M17 37q38 3 82-2l-5 44q0 7-6 7-27 4-61 0-6 0-6-8z"/>
+  <path d="M43 48c-1 23 32 23 31-1" stroke="white" stroke-width="3.5"/>
+</svg>

@@ -6,46 +6,33 @@ struct JobCardView: View {
     let openJob: () -> Void
     let openProvider: (JobCreator) -> Void
 
-    @Environment(\.dynamicTypeSize) private var typeSize
-    @Environment(\.colorScheme) private var scheme
-
+    @Environment(\.dynamicTypeSize) private var type
+    @ScaledMetric(relativeTo: .headline) private var titleWidth: CGFloat = 128
     @State private var unavailablePhoto: URL?
-
-    private var hasPhoto: Bool { job.photoURL != nil && job.photoURL != unavailablePhoto }
-
-    private let surface = RoundedRectangle(cornerRadius: 22, style: .continuous)
-    private let inset: CGFloat = 19
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             Button(action: openJob) {
-                VStack(alignment: .leading, spacing: 0) {
-                    if hasPhoto {
-                        HStack(alignment: .center, spacing: 0) {
-                            title
-                            if !typeSize.isAccessibilitySize { photo }
-                        }
-                        terms.padding(.top, 9)
+                VStack(alignment: .leading, spacing: 13) {
+                    if type.isAccessibilitySize {
+                        HStack(alignment: .top, spacing: 12) { artwork; title }
+                        compensation
                     } else {
-                        let topRow = typeSize.isAccessibilitySize
-                            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6))
-                            : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 12))
-                        topRow {
-                            title
-                            compensation.fixedSize(horizontal: !typeSize.isAccessibilitySize, vertical: true)
+                        ViewThatFits(in: .horizontal) {
+                            HStack(alignment: .top, spacing: 12) {
+                                artwork
+                                title.frame(minWidth: titleWidth, maxWidth: .infinity, alignment: .leading)
+                                compensation
+                            }
+                            VStack(alignment: .leading, spacing: 10) {
+                                HStack(alignment: .top, spacing: 12) { artwork; title }
+                                compensation
+                            }
                         }
-                        JobCategoryLabel(job: job).padding(.top, 8)
                     }
-                    facts.padding(.top, 12)
-                    if hasPhoto && typeSize.isAccessibilitySize { photo }
-
-                    if profile.isProvider, job.offerStatus != nil || job.reachLabel != nil || job.published != nil {
-                        ownerSummary.padding(.top, 14)
-                    } else if job.creator == nil, job.published != nil {
-                        timestamp.padding(.top, 10)
-                    }
+                    facts
                 }
-                .padding(inset)
+                .padding(16)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .contentShape(.rect)
             }
@@ -53,76 +40,83 @@ struct JobCardView: View {
             .accessibilityHint("Öffnet die Jobdetails.")
 
             if !profile.isProvider, let creator = job.creator {
+                Divider().padding(.horizontal, 16)
                 Button { openProvider(creator) } label: {
-                    ViewThatFits(in: .horizontal) {
+                    footer {
                         HStack(spacing: 8) {
-                            providerIdentity(creator).fixedSize(horizontal: true, vertical: false)
-                            Spacer(minLength: 4)
-                            timestamp.fixedSize()
-                        }
-                        VStack(alignment: .leading, spacing: 4) {
-                            providerIdentity(creator)
-                            timestamp
+                            JobProviderAvatar(creator: creator, size: 23)
+                            Text(verbatim: creator.name)
+                                .font(JobFeedType.font(size: 14, relativeTo: .subheadline, weight: .medium))
+                                .lineLimit(type.isAccessibilitySize ? nil : 2)
                         }
                     }
-                    .padding(.horizontal, inset)
-                    .padding(.vertical, 8)
-                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-                    .background(Color.primary.opacity(scheme == .dark ? 0.045 : 0.025))
-                    .contentShape(.rect)
                 }
-                .accessibilityLabel("Profil von " + creator.name)
+                .accessibilityHint("Öffnet das Profil von " + creator.name)
                 .accessibilityIdentifier("job.provider." + job.id.uuidString.lowercased())
+            } else if profile.isProvider || job.published != nil {
+                Button(action: openJob) {
+                    footer {
+                        if profile.isProvider {
+                            Text([job.offerStatus, job.reachLabel].compactMap { $0 }.joined(separator: " · "))
+                                .font(.subheadline.weight(.medium))
+                        }
+                    }
+                }
+                .accessibilityHint("Öffnet die Jobdetails.")
             }
         }
         .buttonStyle(.plain)
         .foregroundStyle(.primary)
         .multilineTextAlignment(.leading)
-        .background(JobBridgeTheme.fieldSurface)
-        .clipShape(surface)
-        .shadow(color: .black.opacity(scheme == .dark ? 0.10 : 0.045), radius: 10, y: 4)
+        .background(JobBridgeTheme.fieldSurface, in: .rect(cornerRadius: 22))
+        .shadow(color: .black.opacity(0.035), radius: 6, y: 2)
     }
 
     private var title: some View {
-        Text(verbatim: job.title)
-            .font(JobFeedType.font(size: 24, relativeTo: .title2, weight: .semibold))
-            .tracking(-0.65)
-            .fixedSize(horizontal: false, vertical: true)
-            .frame(maxWidth: .infinity, alignment: .leading)
+        VStack(alignment: .leading, spacing: 6) {
+            Text(verbatim: job.title)
+                .font(JobFeedType.font(size: 19, relativeTo: .headline, weight: .semibold))
+                .tracking(-0.45).lineLimit(type.isAccessibilitySize ? nil : 3)
+                .fixedSize(horizontal: false, vertical: true)
+            JobCategoryLabel(job: job, showsIcon: false)
+        }
     }
 
-    private var terms: some View {
-        ViewThatFits(in: .horizontal) {
-            HStack(alignment: .center, spacing: 10) {
-                JobCategoryLabel(job: job).fixedSize()
-                Spacer(minLength: 0)
-                compensation.fixedSize()
-            }
-            VStack(alignment: .leading, spacing: 8) {
-                JobCategoryLabel(job: job)
-                compensation
-            }
+    private var hasPhoto: Bool { job.photoURL != nil && job.photoURL != unavailablePhoto }
+
+    @ViewBuilder private var artwork: some View {
+        if hasPhoto {
+            JobPhotoView(job: job, layout: .card, onUnavailable: { unavailablePhoto = $0 })
+                .frame(width: 55, height: 55)
+                .background(.quaternary, in: .rect(cornerRadius: 12))
+                .overlay(alignment: .bottomTrailing) {
+                    JobCategoryArt(category: job.jobCategory, size: 25)
+                        .padding(2)
+                        .background(JobBridgeTheme.fieldSurface, in: .rect(cornerRadius: 9))
+                        .offset(x: 5, y: 5)
+                        .allowsHitTesting(false)
+                }
+                .accessibilityHidden(true)
+        } else {
+            JobCategoryArt(category: job.jobCategory, size: 55)
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     @ViewBuilder private var compensation: some View {
         if let amount = job.amount {
-            HStack(alignment: .firstTextBaseline, spacing: 4) {
+            VStack(alignment: type.isAccessibilitySize ? .leading : .trailing, spacing: 3) {
                 Text(verbatim: amount)
-                    .font(JobFeedType.font(size: 23, relativeTo: .title2, weight: .semibold))
-                    .tracking(-0.7)
-                    .monospacedDigit()
-                Text(verbatim: job.unit)
+                    .font(JobFeedType.font(size: 19, relativeTo: .headline, weight: .semibold))
+                    .tracking(-0.55).monospacedDigit()
+                Text(verbatim: job.payment == "fixed" ? "pauschal" : "pro Std.")
                     .font(JobFeedType.font(size: 13, relativeTo: .footnote))
                     .foregroundStyle(.secondary)
             }
+            .fixedSize(horizontal: !type.isAccessibilitySize, vertical: true)
             .accessibilityElement(children: .ignore)
             .accessibilityLabel("Vergütung: " + amount + (job.payment == "fixed" ? " pauschal" : " pro Stunde"))
         } else {
-            Text("Vergütung offen")
-                .font(JobFeedType.font(size: 14, relativeTo: .subheadline, weight: .medium))
-                .foregroundStyle(.secondary)
+            Text("Vergütung offen").font(.footnote).foregroundStyle(.secondary)
         }
     }
 
@@ -133,99 +127,88 @@ struct JobCardView: View {
                     place.fixedSize()
                     schedule.fixedSize()
                 }
-                VStack(alignment: .leading, spacing: 6) {
-                    place
-                    schedule
-                }
+                VStack(alignment: .leading, spacing: 6) { place; schedule }
             }
             if !profile.isProvider, job.marketID != profile.marketID,
                let market = job.marketName, market != job.location {
                 Text(verbatim: "Aus " + market).font(.footnote)
             }
         }
+        .font(JobFeedType.font(size: 14, relativeTo: .subheadline))
         .foregroundStyle(.secondary)
     }
 
     private var place: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 5) {
-            Image(systemName: "mappin").font(.footnote.weight(.medium)).accessibilityHidden(true)
-            JobLocationLine(job: job, profile: profile)
-                .font(JobFeedType.font(size: 14, relativeTo: .subheadline))
+        HStack(spacing: 5) {
+            Image(systemName: "mappin").accessibilityHidden(true)
+            Text(verbatim: job.locationLine(for: profile))
         }
     }
 
-    private var schedule: some View { fact(job.rhythm, symbol: job.kind == "recurring" ? "repeat" : "calendar") }
-
-    private func fact(_ text: String, symbol: String) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 5) {
-            Image(systemName: symbol)
-                .font(.footnote.weight(.medium))
-                .accessibilityHidden(true)
-            Text(verbatim: text)
-                .font(JobFeedType.font(size: 14, relativeTo: .subheadline))
-                .fixedSize(horizontal: false, vertical: true)
+    private var schedule: some View {
+        HStack(spacing: 5) {
+            Image(systemName: job.kind == "recurring" ? "repeat" : "calendar").accessibilityHidden(true)
+            Text(verbatim: job.kind == "recurring" ? job.rhythm : "Einmalig")
         }
     }
 
-    private var photo: some View {
-        JobPhotoView(job: job, layout: .card, onUnavailable: { unavailablePhoto = $0 }).accessibilityHidden(true)
-    }
-
-    private func providerIdentity(_ creator: JobCreator) -> some View {
-        HStack(spacing: 7) {
-            JobProviderAvatar(creator: creator, size: 23)
-            Text(verbatim: creator.name)
-                .font(JobFeedType.font(size: 13, relativeTo: .footnote, weight: .semibold))
-                .fixedSize(horizontal: false, vertical: true)
-            Image(systemName: "chevron.forward")
-                .font(.caption2.weight(.medium))
-                .foregroundStyle(.secondary)
-                .accessibilityHidden(true)
+    private func footer<Content: View>(@ViewBuilder content: () -> Content) -> some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 8) { content().fixedSize(); Spacer(minLength: 0); timestamp.fixedSize() }
+            VStack(alignment: .leading, spacing: 5) { content(); timestamp }
         }
+        .padding(.horizontal, 16).padding(.vertical, 7)
+        .frame(maxWidth: .infinity, minHeight: 46, alignment: .leading)
+        .contentShape(.rect)
     }
 
     @ViewBuilder private var timestamp: some View {
         if let published = job.published {
             Text(published, format: .relative(presentation: .named))
-                .font(JobFeedType.font(size: 12, relativeTo: .caption))
-                .foregroundStyle(.secondary)
+                .font(JobFeedType.font(size: 13, relativeTo: .footnote)).foregroundStyle(.secondary)
         }
     }
+}
 
-    private var ownerSummary: some View {
-        ViewThatFits(in: .horizontal) {
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                ownerFields
-                Spacer(minLength: 0)
-                timestamp.fixedSize()
-            }
-            VStack(alignment: .leading, spacing: 4) {
-                ownerFields
-                timestamp
-            }
-        }
-        .font(JobFeedType.font(size: 13, relativeTo: .footnote))
-    }
+struct JobCategoryArt: View {
+    let category: JobCategory
+    let size: CGFloat
+    var framed = true
+    @Environment(\.colorScheme) private var scheme
 
-    @ViewBuilder private var ownerFields: some View {
-        if let status = job.offerStatus { Text(verbatim: status).fontWeight(.semibold) }
-        if let reach = job.reachLabel { Text(verbatim: reach).foregroundStyle(.secondary) }
+    var body: some View {
+        Image(category.asset)
+            .renderingMode(.original)
+            .resizable().scaledToFit()
+            .padding(size * 0.06)
+            .frame(width: size, height: size)
+            .background(framed || scheme == .dark ? Color(red: 0.93, green: 0.95, blue: 1) : .clear,
+                        in: .rect(cornerRadius: size * 0.26))
+            .accessibilityHidden(true)
     }
 }
 
 struct JobCategoryLabel: View {
     let job: MemberJob
     var onBlue = false
+    var showsIcon = true
+
     var body: some View {
-        if let category = job.category, !category.isEmpty, category != "other" {
-            Text(verbatim: job.artwork.label)
+        HStack(spacing: 6) {
+            if showsIcon {
+                JobCategoryArt(category: job.jobCategory, size: onBlue ? 28 : 23)
+            }
+            Text(verbatim: job.jobCategory.name)
                 .font(JobFeedType.font(size: 13, relativeTo: .footnote, weight: .medium))
-                .foregroundStyle(onBlue ? Color.white.opacity(0.88) : Color.secondary)
-                .padding(.horizontal, 8)
-                .padding(.vertical, 3)
-                .background(onBlue ? Color.white.opacity(0.10) : Color.primary.opacity(0.055), in: .capsule)
-                .accessibilityLabel("Kategorie: " + job.artwork.label)
+                .foregroundStyle(onBlue ? Color.white : Color.secondary)
+                .fixedSize(horizontal: false, vertical: true)
         }
+        .padding(.leading, showsIcon ? 2 : 8)
+        .padding(.trailing, showsIcon ? 10 : 8)
+        .padding(.vertical, showsIcon ? 2 : 3)
+        .background(onBlue ? Color.white.opacity(0.12) : Color.primary.opacity(0.055), in: .capsule)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Kategorie: " + job.jobCategory.name)
     }
 }
 

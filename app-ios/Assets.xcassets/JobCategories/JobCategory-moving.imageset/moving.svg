@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 96" fill="none" stroke="#211d1c" stroke-width="3" stroke-linecap="round" stroke-linejoin="round">
+  <title>Offener Umzugskarton</title>
+  <path fill="white" d="m16 30 41-15 44 13-40 20z"/>
+  <path fill="white" d="m16 30 44 13 2 44-43-13z"/>
+  <path fill="#073aca" stroke="none" d="m59 42 43-15 2 44-44 18z"/>
+  <path fill="#073aca" d="M60 43 16 30 5 43l42 15z"/>
+  <path fill="white" d="m60 43 42-16 12 13-40 16z"/>
+  <path d="m30 64 11 3" stroke-width="4"/>
+</svg>

@@ -1,10 +1,14 @@
 import Combine
 import Foundation
 import Supabase
+#if os(iOS)
+import UIKit
+#endif
 
 @MainActor
 final class JobBridgeSessionStore: ObservableObject {
     @Published private var user: User?
+    @Published private(set) var route = SessionRoute<UUID>()
     @Published private(set) var profile: MemberProfile?
     @Published private(set) var profileUnavailable = false
     @Published private(set) var isSigningOut = false
@@ -13,10 +17,17 @@ final class JobBridgeSessionStore: ObservableObject {
 
     init(client: SupabaseClient = JobBridgeSupabaseClient.shared) {
         self.client = client
-        syncSession()
+        // Avoid committing to the welcome screen until the initial auth event.
+        if client.auth.currentSession != nil { syncSession() }
     }
 
-    var userID: UUID? { user?.id }
+    var userID: UUID? {
+        guard case .member(let id) = route.state else { return nil }
+        return id
+    }
+
+    // Keep an already open tab mounted during a refresh, hidden until the SDK returns a valid session.
+    var mountedUserID: UUID? { user?.id }
     var email: String? { user?.email }
 
     var displayName: String? {
@@ -31,7 +42,7 @@ final class JobBridgeSessionStore: ObservableObject {
         let value = profile == nil ? user?.userMetadata["avatar_url"]?.stringValue : profile?.avatar
         guard let address = value?.nonEmptyName else { return nil }
         if address.hasPrefix("/"), !address.hasPrefix("//") {
-            return URL(string: address, relativeTo: URL(string: "https://app.workfa.re"))?.absoluteURL
+            return URL(string: address, relativeTo: JobBridgeWeb.app)?.absoluteURL
         }
         guard let url = URL(string: address), url.scheme?.lowercased() == "https", url.host != nil else { return nil }
         return url
@@ -45,9 +56,60 @@ final class JobBridgeSessionStore: ObservableObject {
         }
     }
 
+    func checkOnReturn() {
+        guard !isSigningOut, route.state != .checking else { return }
+        syncSession()
+    }
+
     private func syncSession() {
         let session = client.auth.currentSession
-        let account = session.flatMap { $0.isExpired ? nil : $0.user }
+        var next = route
+        if let session {
+            if user?.id != session.user.id { setUser(nil) }
+            if session.isExpired {
+                next.observe(.renewable(session.user.id))
+            } else {
+                setUser(session.user)
+                next.observe(.valid(session.user.id))
+            }
+        } else if isSigningOut {
+            setUser(nil)
+            next.observe(.signedOut)
+        } else if !canReadSession {
+            next.observe(.inaccessible)
+        } else {
+            setUser(nil)
+            next.observe(.empty)
+        }
+        if next.state != route.state || next.refresh != route.refresh { route = next }
+    }
+
+    private var canReadSession: Bool {
+        #if os(iOS)
+        UIApplication.shared.isProtectedDataAvailable
+        #else
+        true
+        #endif
+    }
+
+    func restore(_ request: SessionRoute<UUID>.Request) async {
+        guard route.refresh == request else { return }
+        // Supabase shares any automatic refresh already in flight with this request.
+        do {
+            _ = try await client.auth.session
+        } catch {
+            // Recoverable failures retain the local session. Definitive revocations clear it.
+        }
+        guard !Task.isCancelled, route.refresh == request else { return }
+        if let stored = client.auth.currentSession, stored.user.id == request.account, stored.isExpired {
+            route.finish(request, result: .unavailable)
+        } else {
+            // Re-read storage to handle an intervening sign-out, account change or refresh event.
+            syncSession()
+        }
+    }
+
+    private func setUser(_ account: User?) {
         if user?.id != account?.id {
             profile = nil
             profileUnavailable = false

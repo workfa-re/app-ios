@@ -36,8 +36,10 @@ struct JobBridgeMemberData {
     static let pageSize = 30
     private let client = JobBridgeSupabaseClient.shared
 
-    func jobs(for userID: UUID, profile: MemberProfile, offset: Int, providerID: UUID? = nil) async throws -> [MemberJob] {
-        var jobs = try await availableJobRows(for: userID, profile: profile, offset: offset, providerID: providerID)
+    func jobs(for userID: UUID, profile: MemberProfile, offset: Int, providerID: UUID? = nil,
+              discovery: JobDiscovery = JobDiscovery()) async throws -> [MemberJob] {
+        if discovery.hasSearch && discovery.titlePattern == nil { return [] }
+        var jobs = try await availableJobRows(for: userID, profile: profile, offset: offset, providerID: providerID, discovery: discovery)
         guard !jobs.isEmpty else { return [] }
         let jobIDs = jobs.map(\.id)
         let marketIDs = Set(jobs.compactMap(\.marketID))
@@ -52,11 +54,12 @@ struct JobBridgeMemberData {
     }
 
     private func availableJobRows(for userID: UUID, profile: MemberProfile, offset: Int,
-                                  providerID: UUID?) async throws -> [MemberJob] {
+                                  providerID: UUID?, discovery: JobDiscovery) async throws -> [MemberJob] {
         var columns: PhotoColumns = Date.now >= Self.nextPhotoColumnCheck ? .gallery : Self.availablePhotoColumns
         while true {
             do {
-                return try await jobRows(for: userID, profile: profile, offset: offset, providerID: providerID, photoColumns: columns)
+                return try await jobRows(for: userID, profile: profile, offset: offset, providerID: providerID,
+                                         discovery: discovery, photoColumns: columns)
             } catch let error as PostgrestError where ["42703", "PGRST204"].contains(error.code ?? "") {
                 if columns == .gallery && error.message.contains("photo_ids") { columns = .preview }
                 else if columns != .none && error.message.contains("preview_image_url") { columns = .none }
@@ -72,7 +75,7 @@ struct JobBridgeMemberData {
     private static var nextPhotoColumnCheck = Date.distantPast
 
     private func jobRows(for userID: UUID, profile: MemberProfile, offset: Int,
-                         providerID: UUID?, photoColumns: PhotoColumns) async throws -> [MemberJob] {
+                         providerID: UUID?, discovery: JobDiscovery, photoColumns: PhotoColumns) async throws -> [MemberJob] {
         let fields = "id,title,description,place:public_location_label,wage:wage_hourly,payment:payment_type,"
             + "category,kind:job_kind,recurrence:recurrence_rule,status,published:created_at,marketID:market_id,"
             + "latitude:public_lat,longitude:public_lng,reach" + photoColumns.rawValue
@@ -96,9 +99,22 @@ struct JobBridgeMemberData {
                 _ = query.eq("reach", value: "extended")
             }
         }
+        // Apply filters before pagination, including requests from the end of the list.
+        if let pattern = discovery.titlePattern { _ = query.ilike("title", pattern: pattern) }
+        if let category = discovery.filters.category {
+            if category == .other {
+                _ = query.or("category.is.null,category.eq.other")
+            } else {
+                _ = query.eq("category", value: category.rawValue)
+            }
+        }
+        if let frequency = discovery.filters.frequency { _ = query.eq("job_kind", value: frequency.rawValue) }
+        if let pricing = discovery.filters.pricing { _ = query.eq("payment_type", value: pricing.rawValue) }
         if let providerID {
             _ = query.eq("posted_by", value: providerID).eq("status", value: "open")
-                .is("completed_at", value: nil)
+        }
+        if !profile.isProvider || providerID != nil {
+            _ = query.is("completed_at", value: nil)
                 .or("expires_at.is.null,expires_at.gt.\(Date.now.ISO8601Format())")
         }
         return try await query.order("created_at", ascending: false).order("id", ascending: false)
@@ -149,7 +165,7 @@ struct JobBridgeMemberData {
         let avatar_url: String?
         var photo: URL? {
             guard let raw = avatar_url, !raw.isEmpty, !raw.hasPrefix("//"),
-                  let url = URL(string: raw, relativeTo: URL(string: "https://app.workfa.re/"))?.absoluteURL,
+                  let url = URL(string: raw, relativeTo: JobBridgeWeb.app)?.absoluteURL,
                   url.scheme == "https", url.host != nil, url.user == nil, url.password == nil else { return nil }
             return url
         }

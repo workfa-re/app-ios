@@ -32,9 +32,7 @@ struct ChatReceipt: View {
 struct ChatBubble: View {
     @EnvironmentObject private var calls: ChatCallCenter
     private var meetingID: UUID? {
-        let prefix="Zum Anruf beitreten\nhttps://app.workfa.re/app-home/meeting/"
-        guard message.content.hasPrefix(prefix) else { return nil }
-        return UUID(uuidString:String(message.content.dropFirst(prefix.count)))
+        JobBridgeWeb.invitationID(message.content)
     }
 
     let message: MemberMessage

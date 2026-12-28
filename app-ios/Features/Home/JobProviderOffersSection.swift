@@ -34,6 +34,7 @@ struct JobProviderOffersSection: View {
                         }
                     } label: {
                         HStack(spacing: 12) {
+                            JobCategoryArt(category: job.jobCategory, size: 42)
                             VStack(alignment: .leading, spacing: 4) {
                                 Text(verbatim: job.title).font(.headline).foregroundStyle(.primary)
                                 let facts = [job.amount.map { "\($0) \(job.unit)" }, job.location].compactMap { $0 }

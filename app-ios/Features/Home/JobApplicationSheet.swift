@@ -21,9 +21,12 @@ struct JobApplicationSheet: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 22) {
                     VStack(alignment: .leading, spacing: 9) {
-                        Text(verbatim: job.title)
-                            .font(JobFeedType.font(size: 26, relativeTo: .title2, weight: .semibold))
-                            .accessibilityAddTraits(.isHeader)
+                        HStack(spacing: 10) {
+                            JobCategoryArt(category: job.jobCategory, size: 38)
+                            Text(verbatim: job.title)
+                                .font(JobFeedType.font(size: 26, relativeTo: .title2, weight: .semibold))
+                                .accessibilityAddTraits(.isHeader)
+                        }
                         ViewThatFits(in: .horizontal) {
                             HStack(spacing: 16) { summaryFacts }
                             VStack(alignment: .leading, spacing: 5) { summaryFacts }

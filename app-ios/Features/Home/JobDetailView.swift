@@ -365,7 +365,7 @@ struct JobDetailView: View {
             case .guardianRequired:
                 Text("Für deine Bewerbung brauchst du die Freigabe eines Elternteils.")
                     .font(.footnote).foregroundStyle(.secondary)
-                Link(destination: URL(string: "https://app.workfa.re/app-home/profile#linked-accounts-heading")!) {
+                Link(destination: URL(string: "/app-home/profile#linked-accounts-heading", relativeTo: JobBridgeWeb.app)!.absoluteURL) {
                     actionLabel("Elternfreigabe einholen")
                 }
                 .jobBridgePrimaryAction()
@@ -409,11 +409,11 @@ struct JobDetailView: View {
 
     private var providerConversationID: UUID? { relatedConversation?.id ?? job.active?.first?.id }
     private var editURL: URL {
-        URL(string: "https://app.workfa.re/app-home/offers/edit")!.appending(path: job.id.uuidString.lowercased())
+        JobBridgeWeb.app.appending(path: "app-home/offers/edit").appending(path: job.id.uuidString.lowercased())
     }
     private var buyerPaymentURL: URL {
         let path = "/app-home/offers/edit/" + job.id.uuidString.lowercased() + "?resume=payment"
-        return URL(string: "https://app.workfa.re/app-home/settings/payments")!.appending(queryItems: [.init(name: "returnTo", value: path)])
+        return JobBridgeWeb.payments.appending(queryItems: [.init(name: "returnTo", value: path)])
     }
 
     private func refresh() async {
@@ -461,7 +461,7 @@ struct JobDetailView: View {
 
     private func buyerPaymentRequired(owner: UUID) async -> Bool {
         guard ["draft", "closed"].contains(job.status ?? ""), job.completedAt == nil, job.filledBy == nil else { return false }
-        let overview = try? await WorkfarePayData.overview(owner: owner, role: "job_provider")
+        let overview = try? await JobBridgePayData.overview(for: PayIdentity(owner: owner, role: "job_provider"))
         guard case let .buyer(settings) = overview, settings.kind != .disabled else { return false }
         return settings.featureEnabled && !settings.buyerReady
     }
