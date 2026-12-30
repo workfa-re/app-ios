@@ -209,9 +209,9 @@ private struct JobResults: View {
             }
         }
         .refreshable {
-            async let payments: Void = pay.refresh()
+            async let earnings: Void = pay.refresh()
             await fetch(replace: true)
-            await payments
+            await earnings
         }
         .task(id: feedKey) {
             guard loadedKey != feedKey else { return }

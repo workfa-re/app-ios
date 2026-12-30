@@ -23,7 +23,6 @@ struct JobDetailView: View {
     @State private var loadingConversation = false
     @State private var actionError: String?
     @State private var loadError: String?
-    @State private var needsBuyerPayment = false
     @State private var loadToken: UUID?
     @State private var hasConfirmed = false
     @State private var fetchedCreator: JobCreator?
@@ -302,13 +301,10 @@ struct JobDetailView: View {
             if let published = job.published {
                 LabeledContent("Erstellt am") { Text(published, format: .dateTime.day().month(.wide).year()) }
             }
-            if providerConversationID != nil || needsBuyerPayment {
+            if providerConversationID != nil {
                 Link("Angebot auf der Website bearbeiten", destination: editURL)
                     .padding(.vertical, 5)
                     .accessibilityIdentifier("job.detail.edit")
-            }
-            if needsBuyerPayment, providerConversationID != nil {
-                Link("Zahlungsmittel hinterlegen", destination: buyerPaymentURL).padding(.vertical, 5)
             }
         }
         .font(.subheadline)
@@ -333,11 +329,6 @@ struct JobDetailView: View {
     @ViewBuilder private var providerAction: some View {
         if let id = providerConversationID {
             conversationButton(id: id)
-        } else if needsBuyerPayment {
-            Text("Vor der Veröffentlichung benötigt dein Konto ein Zahlungsmittel.")
-                .font(.footnote).foregroundStyle(.secondary)
-            Link(destination: buyerPaymentURL) { actionLabel("Zahlungsmittel hinterlegen") }
-                .jobBridgePrimaryAction()
         } else {
             if let loadError {
                 Button("Gespräche erneut laden") { Task { await refresh() } }
@@ -370,14 +361,6 @@ struct JobDetailView: View {
                 }
                 .jobBridgePrimaryAction()
                 .accessibilityIdentifier("job.detail.guardian")
-            case .payoutRequired:
-                Text("Hinterlege dein Auszahlkonto, bevor du dich bewirbst.")
-                    .font(.footnote).foregroundStyle(.secondary)
-                Link(destination: JobApplicationService.payoutURL(jobID: job.id)) {
-                    actionLabel("Auszahlkonto einrichten")
-                }
-                .jobBridgePrimaryAction()
-                .accessibilityIdentifier("job.detail.payout")
             case let .unavailable(reason):
                 Text(verbatim: reason).font(.footnote).foregroundStyle(.secondary)
                 Button { dismiss() } label: { actionLabel("Zurück zu den Jobs") }
@@ -411,10 +394,6 @@ struct JobDetailView: View {
     private var editURL: URL {
         JobBridgeWeb.app.appending(path: "app-home/offers/edit").appending(path: job.id.uuidString.lowercased())
     }
-    private var buyerPaymentURL: URL {
-        let path = "/app-home/offers/edit/" + job.id.uuidString.lowercased() + "?resume=payment"
-        return JobBridgeWeb.payments.appending(queryItems: [.init(name: "returnTo", value: path)])
-    }
 
     private func refresh() async {
         guard let owner = session.userID else { return }
@@ -423,12 +402,9 @@ struct JobDetailView: View {
         loadError = nil
         do {
             if profile.isProvider {
-                async let history = applications.providerHistory(jobID: job.id, userID: owner)
-                async let payment = buyerPaymentRequired(owner: owner)
-                let (conversation, paymentNeeded) = try await (history, payment)
+                let conversation = try await applications.providerHistory(jobID: job.id, userID: owner)
                 guard !Task.isCancelled, loadToken == token, session.userID == owner else { return }
                 relatedConversation = conversation
-                needsBuyerPayment = paymentNeeded
             } else {
                 let state = try await applications.readiness(jobID: job.id, userID: owner)
                 guard !Task.isCancelled, loadToken == token, session.userID == owner else { return }
@@ -457,13 +433,6 @@ struct JobDetailView: View {
             guard !Task.isCancelled, session.userID == owner else { return }
             creatorFailed = true
         }
-    }
-
-    private func buyerPaymentRequired(owner: UUID) async -> Bool {
-        guard ["draft", "closed"].contains(job.status ?? ""), job.completedAt == nil, job.filledBy == nil else { return false }
-        let overview = try? await JobBridgePayData.overview(for: PayIdentity(owner: owner, role: "job_provider"))
-        guard case let .buyer(settings) = overview, settings.kind != .disabled else { return false }
-        return settings.featureEnabled && !settings.buyerReady
     }
 
     private func resumeAfterApplication() {

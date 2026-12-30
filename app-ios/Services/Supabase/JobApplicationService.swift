@@ -2,7 +2,10 @@ import Foundation
 import Supabase
 
 nonisolated enum JobApplicationReadiness: Equatable {
-    case ready, existing(UUID), guardianRequired, payoutRequired, unavailable(String)
+    case ready, existing(UUID), guardianRequired, unavailable(String)
+
+    // Older servers can still reject the reservation before a conversation exists.
+    fileprivate static let reservationBlocked = Self.unavailable("Du kannst dich auf diesen Job gerade nicht bewerben. Bei Fragen hilft dir der Support.")
 }
 
 private nonisolated struct ApplicationIssue: LocalizedError {
@@ -43,12 +46,6 @@ struct JobApplicationService {
         self.authenticatedDatabase = authenticatedDatabase
     }
 
-    static func payoutURL(jobID: UUID) -> URL {
-        var url = URLComponents(url: JobBridgeWeb.payments, resolvingAgainstBaseURL: false)!
-        url.queryItems = [URLQueryItem(name: "returnTo", value: "/app-home/jobs?job=" + jobID.uuidString.lowercased())]
-        return url.url!
-    }
-
     func readiness(jobID: UUID, userID: UUID) async throws -> JobApplicationReadiness {
         try await withAccount(userID) { db in
             if let id = try await existing(db, jobID, userID) { return .existing(id) }
@@ -72,8 +69,7 @@ struct JobApplicationService {
                 }
                 return age < 18 ? .guardianRequired : .unavailable("Dein Profil ist für Bewerbungen noch nicht freigegeben.")
             }
-            let payout: PayoutGate = try await db.rpc("get_recipient_settings_snapshot").execute().value
-            return payout.featureEnabled && payout.status != "ready" ? .payoutRequired : .ready
+            return .ready
         }
     }
 
@@ -100,7 +96,7 @@ struct JobApplicationService {
                 try checkAccount(userID)
                 if let error = error as? PostgrestError {
                     if error.code == "42501", error.message == "GUARDIAN_CONSENT_REQUIRED" { return .guardianRequired }
-                    if error.message.contains("RECIPIENT_SETUP_REQUIRED") { return .payoutRequired }
+                    if error.message.contains("RECIPIENT_SETUP_REQUIRED") { return .reservationBlocked }
                 }
                 if let id = try? await existing(db, jobID, userID) { return .existing(id) }
                 throw ApplicationIssue.uncertain
@@ -115,7 +111,9 @@ struct JobApplicationService {
             if result.error == "GUARDIAN_CONSENT_REQUIRED" || result.error == "Vor der Bewerbung fehlt die aktive Elternbestätigung." {
                 return .guardianRequired
             }
-            if result.error == "RECIPIENT_SETUP_REQUIRED" { return .payoutRequired }
+            if result.error == "RECIPIENT_SETUP_REQUIRED" || result.code == "RECIPIENT_SETUP_REQUIRED" {
+                return .reservationBlocked
+            }
             // The server checks another reservation before checking duplicate applications.
             if let id = try await existing(db, jobID, userID) { return .existing(id) }
             if result.code == "job_reserved" || result.error?.contains("bereits reserviert") == true {
@@ -203,7 +201,6 @@ struct JobApplicationService {
 
     private nonisolated struct Identifier: Decodable { let id: UUID }
     private nonisolated struct Guardian: Decodable { let canApply: Bool }
-    private nonisolated struct PayoutGate: Decodable { let featureEnabled: Bool; let status: String }
     private nonisolated struct Job: Decodable { let id: UUID; let posted_by: UUID; let status: String; let expires_at: Date? }
     private nonisolated struct Partner: Decodable { let application_id: UUID; let company_name: String?; let full_name: String? }
     private nonisolated struct ThreadRow: Decodable {

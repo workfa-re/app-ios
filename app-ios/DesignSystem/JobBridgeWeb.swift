@@ -13,9 +13,6 @@ nonisolated enum JobBridgeWeb {
     static let imprint = app.appending(path: "legal/impressum")
     static let privacy = app.appending(path: "legal/datenschutz")
     static let createOffer = app.appending(path: "app-home/offers/new")
-    static let payments = app.appending(path: "app-home/settings/payments")
-    static let method = URL(string: "#payment-method-title", relativeTo: payments)!.absoluteURL
-    static let membership = app.appending(path: "app-home/settings/membership")
     static let guardian = app.appending(path: "guardian/access")
 
     // Old messages and signed media keep their original URLs. Never trust wildcard subdomains.

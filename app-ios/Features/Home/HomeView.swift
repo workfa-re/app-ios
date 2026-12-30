@@ -11,7 +11,6 @@ enum MemberDestination: Hashable {
     case job(MemberJob)
     case provider(JobCreator)
     case pay
-    case payment(UUID)
     case chat(MemberConversation)
     case archive
 }
@@ -61,7 +60,6 @@ struct HomeView: View {
             }
         case let .provider(creator): JobProviderProfileView(creator: creator)
         case .pay: JobBridgePayView()
-        case .payment(let id): PayPaymentDetail(paymentID: id) { push(.chat($0)) }
         case let .chat(chat):
             ConversationView(conversation: chat, userID: userID) { inboxRevision += 1 }
                 .id(chat.id)
@@ -225,7 +223,7 @@ private struct MemberSettingsView: View {
         Form {
             Section {
                 NavigationLink(value: MemberDestination.pay) {
-                    Label("JobBridge Pay", systemImage: "creditcard")
+                    Label("JobBridge Pay", systemImage: "chart.bar")
                 }
                 .accessibilityIdentifier("settings.pay")
                 NavigationLink {
